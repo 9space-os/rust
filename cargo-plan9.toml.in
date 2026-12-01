@@ -61,3 +61,4 @@ webdriver = { package = "webdriver", path = "@TOP@/crates/webdriver-0.54.0" }
 wr_glyph_rasterizer = { package = "wr_glyph_rasterizer", path = "@TOP@/crates/wr_glyph_rasterizer-0.70.1" }
 # our own window crate (plan9/p9win) for programs outside this repository (the browser's webfs-rs)
 p9win = { package = "p9win", path = "@TOP@/plan9/p9win" }
+url-2_5_9 = { package = "url", path = "@TOP@/crates/url-2.5.9" }

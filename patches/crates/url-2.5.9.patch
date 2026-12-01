@@ -1,0 +1,95 @@
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -169,7 +169,7 @@
+     windows,
+     target_os = "redox",
+     target_os = "wasi",
+-    target_os = "hermit"
++    target_os = "hermit", target_os = "plan9"
+ ))]
+ use crate::net::{SocketAddr, ToSocketAddrs};
+ use crate::parser::{to_u32, Context, Parser, SchemeType, USERINFO};
+@@ -189,7 +189,7 @@
+     windows,
+     target_os = "redox",
+     target_os = "wasi",
+-    target_os = "hermit"
++    target_os = "hermit", target_os = "plan9"
+ ))]
+ use std::io;
+ #[cfg(feature = "std")]
+@@ -1334,7 +1334,7 @@
+         windows,
+         target_os = "redox",
+         target_os = "wasi",
+-        target_os = "hermit"
++        target_os = "hermit", target_os = "plan9"
+     ))]
+     pub fn socket_addrs(
+         &self,
+@@ -2545,7 +2545,7 @@
+             windows,
+             target_os = "redox",
+             target_os = "wasi",
+-            target_os = "hermit"
++            target_os = "hermit", target_os = "plan9"
+         )
+     ))]
+     #[allow(clippy::result_unit_err)]
+@@ -2593,7 +2593,7 @@
+             windows,
+             target_os = "redox",
+             target_os = "wasi",
+-            target_os = "hermit"
++            target_os = "hermit", target_os = "plan9"
+         )
+     ))]
+     #[allow(clippy::result_unit_err)]
+@@ -2718,7 +2718,7 @@
+             windows,
+             target_os = "redox",
+             target_os = "wasi",
+-            target_os = "hermit"
++            target_os = "hermit", target_os = "plan9"
+         )
+     ))]
+     #[allow(clippy::result_unit_err)]
+@@ -2942,7 +2942,7 @@
+ 
+ #[cfg(all(
+     feature = "std",
+-    any(unix, target_os = "redox", target_os = "wasi", target_os = "hermit")
++    any(unix, target_os = "redox", target_os = "wasi", target_os = "hermit", target_os = "plan9")
+ ))]
+ fn path_to_file_url_segments(
+     path: &Path,
+@@ -2952,6 +2952,9 @@
+     use percent_encoding::percent_encode;
+     #[cfg(target_os = "hermit")]
+     use std::os::hermit::ffi::OsStrExt;
++    // 9front (Plan 9): paths are bytes, as on unix
++    #[cfg(target_os = "plan9")]
++    use std::os::plan9::ffi::OsStrExt;
+     #[cfg(any(unix, target_os = "redox"))]
+     use std::os::unix::prelude::OsStrExt;
+     if !path.is_absolute() {
+@@ -3058,7 +3061,7 @@
+ 
+ #[cfg(all(
+     feature = "std",
+-    any(unix, target_os = "redox", target_os = "wasi", target_os = "hermit")
++    any(unix, target_os = "redox", target_os = "wasi", target_os = "hermit", target_os = "plan9")
+ ))]
+ fn file_url_segments_to_pathbuf(
+     estimated_capacity: usize,
+@@ -3071,6 +3074,9 @@
+     use std::ffi::OsStr;
+     #[cfg(target_os = "hermit")]
+     use std::os::hermit::ffi::OsStrExt;
++    // 9front (Plan 9): paths are bytes, as on unix
++    #[cfg(target_os = "plan9")]
++    use std::os::plan9::ffi::OsStrExt;
+     #[cfg(any(unix, target_os = "redox"))]
+     use std::os::unix::prelude::OsStrExt;
+ 
