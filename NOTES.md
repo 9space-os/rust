@@ -867,3 +867,17 @@ cargo.sh with `$XCXX`). Built: stage 1, stage 2, cargo, out/ for amd64,
 programs with gcc and with clang (tree-clang): gpu 203/203 each.
 
 - 2026-11-27, 9space stage 3 review: std (patch 0031): try_clone opens #d/n with OCEXEC (dup gave descriptors every later child kept), listen/accept open close-on-exec at once and pipe(2) holds NOCEXEC against spawn's rfork, error_kind ignores the file name after ": '", thread::sleep sleeps the rest after a note, "Killed" is a note (code None), a pump's reader/writer error stays. winit: the c message of a key whose k pressed it is not a second press (Enter, Backspace, arrows acted twice), Ctrl+letter's logical key is the letter. p9win: its readers read again after an interrupted read (a caught note ended them).
+
+## url 2.5.9 beside 2.5.8 (2026-12-01)
+
+The browser's nightly of 2026-11-29 takes url 2.5.9 (patches/crates/url-2.5.9.patch, the
+same file-path change as 2.5.8's). 2.5.9 follows the URL Standard for a `blob:` URL's
+origin (only an inner http, https or file URL gives it) and percent-encodes queries and
+paths more strictly: a fix for browsers' same-origin checks. The 2.5.8 patch stays for
+cargo: its `Cargo.lock` stays as the nightly publishes it (2026-11-12 above), and even
+the nightly of 2026-12-01 (cargo 39eba940b) and cargo's master still lock url 2.5.8.
+Cargo uses no `blob:` origins (registry and git URLs only). Without a patch for its
+locked version cargo would take url unpatched from the registry, and a lock with
+2.5.8 must not lose the patch either. tests/crates' httptest and tlsdns (their locks are
+not in git) moved to 2.5.9 with `cargo update -p form_urlencoded --precise 1.2.3` and
+`-p url@2.5.8 --precise 2.5.9`. The 2.5.8 patch goes when cargo's lock moves.
