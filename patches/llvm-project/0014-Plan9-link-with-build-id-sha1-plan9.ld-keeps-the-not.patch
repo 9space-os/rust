@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Wed, 2 Dec 2026 14:29:50 +0100
+Subject: [PATCH] [Plan9] link with --build-id=sha1: plan9.ld keeps the note,
+ Mesa's cache keys and UUIDs read it
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ clang/lib/Driver/ToolChains/Plan9.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/clang/lib/Driver/ToolChains/Plan9.cpp b/clang/lib/Driver/ToolChains/Plan9.cpp
+index f59335f10af929423409a89da97cfd85d7441e48..290850769042ef9cf2e17abf00e67adbf1c9a9d4 100644
+--- a/clang/lib/Driver/ToolChains/Plan9.cpp
++++ b/clang/lib/Driver/ToolChains/Plan9.cpp
+@@ -154,6 +154,10 @@ void tools::plan9::Linker::ConstructJob(Compilation &C, const JobAction &JA,
+     // The unwind tables' index (.eh_frame_hdr): libunwind finds it by
+     // plan9.ld's __eh_frame_hdr_start.
+     CmdArgs.push_back("--eh-frame-hdr");
++    // A build-id note (plan9.ld keeps it, __build_id_start): what tells
++    // one build of a program from another, as on other systems (Mesa's
++    // cache keys and device UUIDs read it, without hashing the text).
++    CmdArgs.push_back("--build-id=sha1");
+     // riscv64: no relaxation (no gp; Arch/RISCV.cpp), also for assembly
+     // that has relaxable relocations; an explicit -mrelax wins.
+     if (TC.getTriple().isRISCV() &&
