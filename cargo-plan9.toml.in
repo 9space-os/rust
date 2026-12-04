@@ -62,3 +62,4 @@ wr_glyph_rasterizer = { package = "wr_glyph_rasterizer", path = "@TOP@/crates/wr
 # our own window crate (plan9/p9win) for programs outside this repository (the browser's webfs-rs)
 p9win = { package = "p9win", path = "@TOP@/plan9/p9win" }
 url-2_5_9 = { package = "url", path = "@TOP@/crates/url-2.5.9" }
+sys-locale = { package = "sys-locale", path = "@TOP@/crates/sys-locale-0.3.2" }
