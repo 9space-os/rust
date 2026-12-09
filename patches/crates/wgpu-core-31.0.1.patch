@@ -1,0 +1,37 @@
+diff -ruN a/build.rs b/build.rs
+--- a/build.rs
++++ b/build.rs
+@@ -18,7 +18,8 @@
+         ) },
+         vulkan: { any(
+             all(windows_linux_android, feature = "vulkan"), // Regular Vulkan
+-            all(target_vendor = "apple", feature = "vulkan-portability") // Vulkan Portability on Apple
++            all(target_vendor = "apple", feature = "vulkan-portability"), // Vulkan Portability on Apple
++            all(target_os = "plan9", feature = "vulkan") // 9front
+         ) },
+         drm: { all(
+             feature = "drm",
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -104,6 +104,8 @@
+ vulkan = [
+     "wgpu-core-deps-linux-android-bsd/vulkan",
+     "wgpu-core-deps-windows/vulkan",
++    # 9front: plan9 has none of the deps crates; wgpu-hal's vulkan is for native targets only
++    "wgpu-hal/vulkan",
+ ]
+ vulkan-portability = ["wgpu-core-deps-apple/vulkan-portability"]
+ webgl = [
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -7,6 +7,8 @@
+ //!
+ 
+ #![no_std]
++// `-Znext-solver` requires deeper recursion limits (at least for now) to prove Send/Sync
++#![recursion_limit = "256"]
+ // When we have no backends, we end up with a lot of dead or otherwise unreachable code.
+ #![cfg_attr(
+     all(

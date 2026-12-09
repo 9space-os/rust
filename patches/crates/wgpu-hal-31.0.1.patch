@@ -1,0 +1,145 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -330,10 +330,18 @@
+ ]
+ default-features = false
+ 
+-[target.'cfg(not(target_family = "wasm"))'.dependencies.ash]
++[target.'cfg(all(not(target_family = "wasm"), not(target_os = "plan9")))'.dependencies.ash]
+ version = "0.38"
+ optional = true
+ 
++# 9front: no dlopen (ash's "loaded"); the loader is the static libvulkan.a,
++# its vkGetInstanceProcAddr given to Entry::from_static_fn (src/vulkan/instance.rs)
++[target.'cfg(target_os = "plan9")'.dependencies.ash]
++version = "0.38"
++optional = true
++default-features = false
++features = ["std", "debug"]
++
+ [target.'cfg(not(target_family = "wasm"))'.dependencies.gpu-allocator]
+ version = "0.28"
+ features = ["hashbrown"]
+diff -ruN a/src/vulkan/instance.rs b/src/vulkan/instance.rs
+--- a/src/vulkan/instance.rs
++++ b/src/vulkan/instance.rs
+@@ -15,6 +15,10 @@
+ #[cfg(target_env = "ohos")]
+ const OHOS_SURFACE_EXTENSION_NAME: &CStr = c"VK_OHOS_surface";
+ 
++/// 9front: VK_PLAN9_surface (vulkan/vulkan_plan9.h)
++#[allow(dead_code)]
++const PLAN9_SURFACE_NAME: &CStr = c"VK_PLAN9_surface";
++
+ unsafe extern "system" fn debug_utils_messenger_callback(
+     message_severity: vk::DebugUtilsMessageSeverityFlagsEXT,
+     message_type: vk::DebugUtilsMessageTypeFlagsEXT,
+@@ -348,6 +352,10 @@
+             // VK_KHR_win32_surface
+             extensions.push(khr::win32_surface::NAME);
+         }
++        if cfg!(target_os = "plan9") {
++            // 9front: VK_PLAN9_surface (vulkan_plan9.h)
++            extensions.push(PLAN9_SURFACE_NAME);
++        }
+         if cfg!(target_os = "macos") {
+             // VK_EXT_metal_surface
+             extensions.push(ext::metal_surface::NAME);
+@@ -804,6 +812,56 @@
+         }
+     }
+ 
++    /// 9front: VK_PLAN9_surface, the process's window of wsys or rio (the screen
++    /// without either): the extension's function by name, its struct by hand
++    /// (ash has no VK_PLAN9_surface)
++    #[cfg(target_os = "plan9")]
++    fn create_surface_plan9(&self, window: u32) -> Result<super::Surface, crate::InstanceError> {
++        #[repr(C)]
++        struct Plan9SurfaceCreateInfo {
++            s_type: vk::StructureType,
++            p_next: *const c_void,
++            flags: vk::Flags,
++            // null: the process's window (/dev/winname); a path: the directory
++            // of another window of the process (/mnt/wsyswin.n: p9win's)
++            p_window_name: *const core::ffi::c_char,
++        }
++        type CreatePlan9Surface = unsafe extern "system" fn(
++            vk::Instance,
++            *const Plan9SurfaceCreateInfo,
++            *const vk::AllocationCallbacks<'_>,
++            *mut vk::SurfaceKHR,
++        ) -> vk::Result;
++
++        if !self.shared.extensions.contains(&PLAN9_SURFACE_NAME) {
++            return Err(crate::InstanceError::new(String::from(
++                "Vulkan driver does not support VK_PLAN9_surface",
++            )));
++        }
++        let instance = self.shared.raw.handle();
++        let f = unsafe {
++            self.shared
++                .entry
++                .get_instance_proc_addr(instance, c"vkCreatePlan9SurfacePLAN9".as_ptr())
++        }
++        .ok_or_else(|| crate::InstanceError::new(String::from("no vkCreatePlan9SurfacePLAN9")))?;
++        let create: CreatePlan9Surface = unsafe { core::mem::transmute(f) };
++        // (copied by the driver: vkCreatePlan9SurfacePLAN9 keeps the name)
++        let dir = CString::new(format!("/mnt/wsyswin.{window}")).unwrap();
++        let info = Plan9SurfaceCreateInfo {
++            s_type: vk::StructureType::from_raw(1008999000),
++            p_next: core::ptr::null(),
++            flags: 0,
++            p_window_name: if window == 0 { core::ptr::null() } else { dir.as_ptr() },
++        };
++        let mut surface = vk::SurfaceKHR::null();
++        let r = unsafe { create(instance, &info, core::ptr::null(), &mut surface) };
++        if r != vk::Result::SUCCESS {
++            return Err(crate::InstanceError::new(format!("vkCreatePlan9SurfacePLAN9: {r:?}")));
++        }
++        Ok(self.create_surface_from_vk_surface_khr(surface, None))
++    }
++
+     /// `Instance::init` but with a callback.
+     /// If you want to add extensions, add the to the `Vec<'static CStr>` not the create info, otherwise
+     /// it will be overwritten
+@@ -818,6 +876,7 @@
+     ) -> Result<Self, crate::InstanceError> {
+         profiling::scope!("Init Vulkan Backend");
+ 
++        #[cfg(not(target_os = "plan9"))]
+         let entry = unsafe {
+             profiling::scope!("Load vk library");
+             // ohos support is already fixed on ash main, but it's unclear when
+@@ -831,6 +890,22 @@
+         .map_err(|err| {
+             crate::InstanceError::with_source(String::from("missing Vulkan entry points"), err)
+         })?;
++        // 9front: no dlopen; the program links the static libvulkan.a (Mesa's loader)
++        #[cfg(target_os = "plan9")]
++        let entry = unsafe {
++            // after wgpu-hal on the link line: a static library (C++: the
++            // program links -lstdc++, and APE's libdraw for the plan9 WSI),
++            // and APE's libz after it (Mesa's zlib is the tree's)
++            #[link(name = "vulkan")]
++            #[link(name = "z")]
++            unsafe extern "system" {
++                fn vkGetInstanceProcAddr(
++                    instance: vk::Instance,
++                    name: *const core::ffi::c_char,
++                ) -> vk::PFN_vkVoidFunction;
++            }
++            ash::Entry::from_static_fn(ash::StaticFn { get_instance_proc_addr: vkGetInstanceProcAddr })
++        };
+         let version = {
+             profiling::scope!("vkEnumerateInstanceVersion");
+             unsafe { entry.try_enumerate_instance_version() }
+@@ -1175,6 +1250,8 @@
+             (Rwh::Drm(handle), Rdh::Drm(display)) => {
+                 self.create_surface_from_drm_plane(display.fd, handle.plane)
+             }
++            #[cfg(target_os = "plan9")]
++            (Rwh::Plan9(h), _) => self.create_surface_plan9(h.window), // 9front
+             (Rwh::AndroidNdk(handle), _) => {
+                 self.create_surface_android(handle.a_native_window.as_ptr())
+             }

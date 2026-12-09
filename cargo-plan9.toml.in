@@ -63,3 +63,6 @@ wr_glyph_rasterizer = { package = "wr_glyph_rasterizer", path = "@TOP@/crates/wr
 p9win = { package = "p9win", path = "@TOP@/plan9/p9win" }
 url-2_5_9 = { package = "url", path = "@TOP@/crates/url-2.5.9" }
 sys-locale = { package = "sys-locale", path = "@TOP@/crates/sys-locale-0.3.2" }
+wgpu-core-31_0_1 = { package = "wgpu-core", path = "@TOP@/crates/wgpu-core-31.0.1" }
+wgpu-hal-31_0_1 = { package = "wgpu-hal", path = "@TOP@/crates/wgpu-hal-31.0.1" }
+cc-1_12_0 = { package = "cc", path = "@TOP@/crates/cc-1.12.0" }

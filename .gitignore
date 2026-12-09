@@ -10,3 +10,5 @@
 /dl/
 /cargo-plan9.toml
 /rust.git/
+/tests/crates/*/target/
+/tests/crates/*/Cargo.lock
