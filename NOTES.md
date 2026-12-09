@@ -881,3 +881,32 @@ locked version cargo would take url unpatched from the registry, and a lock with
 2.5.8 must not lose the patch either. tests/crates' httptest and tlsdns (their locks are
 not in git) moved to 2.5.9 with `cargo update -p form_urlencoded --precise 1.2.3` and
 `-p url@2.5.8 --precise 2.5.9`. The 2.5.8 patch goes when cargo's lock moves.
+
+## sqlite: a VFS of its own, with WAL (2026-12-09)
+
+libsqlite3-sys (0.36.0, the browser's, and 0.38.1, cargo's; the same `sqlite3/plan9.c` in
+both patches) had "unix-dotfile" as the default VFS and SQLITE_OMIT_WAL: every transaction
+made, wrote and removed a journal file and a lock directory. Servo asks for WAL; on Plan 9
+it fell back to that journal, and a page's localStorage.setItem cost about 170 ms each on
+the test guest's root (mdn: 86 of them, 10 s; browser/NOTES.md 2026-12-09).
+
+`plan9.c` is now the default VFS "plan9": the unix VFS without locks ("unix-none") for
+the I/O; the file locks (sqlite's SHARED/RESERVED/PENDING/EXCLUSIVE, os_unix.c's rules)
+and the WAL index (the -shm file's 8 lock slots and regions) in a segment of segment(3)
+per database (APE's shm_open, named sqlite.<FNV-1a of the path>, 64 MB of addresses on
+64-bit machines, 4 MB on 386): a lock word, a table of owners (one per connection: pid,
+lock level, WAL index locks) and the index. An owner whose process is gone (#p/PID) is
+removed when it is in the way, as the kernel drops a dead process's record locks on
+Unix; each lock operation records the current proc's pid (each thread is a proc, a
+connection may outlive the one that opened it). The first connection to map the WAL index
+starts it empty (as the unix VFS truncates -shm); the last close removes the segment.
+build.rs drops SQLITE_OMIT_WAL (SQLITE_MAX_MMAP_SIZE=0 stays: APE's mmap of a file is a
+copy). On the guest: 200 commits of one connection take 8.2 s in WAL against 33.8 s with
+the journal.
+
+`tests/sqlite.sh` (tests/crates/sqlitewal): WAL and journal databases with 4 writer
+processes and a reader, 4 writer threads, a writer that dies in its transaction (its rows
+gone, integrity_check ok, the next writer goes on after 0.1 s), no segment left; then a
+stress mode. It found a kernel bug: with mount -C (lib/namespace's root) a reader kept a
+stale copy of a file another process wrote (the tree's port/cache.c, patch-upstream 0125);
+the test needs a kernel with that fix.

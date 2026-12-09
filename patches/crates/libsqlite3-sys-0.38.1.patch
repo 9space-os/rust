@@ -5,12 +5,12 @@ diff -ruN a/build.rs b/build.rs
              .flag("-D_POSIX_THREAD_SAFE_FUNCTIONS") // cross compile with MinGW
              .warnings(false);
  
-+        // 9front: against APE (Plan 9's POSIX layer): no mmap (APE has none), no WAL (its
-+        // shared memory is mmap), no extensions (dlopen), no worker threads; locks with
-+        // directories (plan9.c), APE's fcntl has no record locks
++        // 9front: against APE (Plan 9's POSIX layer): no memory-mapped I/O (APE's mmap of
++        // a file is a copy), no extensions (dlopen), no worker threads; the default VFS is
++        // plan9.c's (locks and the WAL index in a segment: APE's fcntl has no record locks)
 +        if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("plan9") {
++            println!("cargo:rerun-if-changed={lib_name}/plan9.c");
 +            cfg.file(format!("{lib_name}/plan9.c"))
-+                .flag("-DSQLITE_OMIT_WAL")
 +                .flag("-DSQLITE_MAX_MMAP_SIZE=0")
 +                .flag("-DSQLITE_MAX_WORKER_THREADS=0")
 +                .flag("-DSQLITE_OMIT_LOAD_EXTENSION")
@@ -24,17 +24,706 @@ diff -ruN a/build.rs b/build.rs
 diff -ruN a/sqlite3/plan9.c b/sqlite3/plan9.c
 --- a/sqlite3/plan9.c
 +++ b/sqlite3/plan9.c
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,702 @@
 +/*
-+ * 9front (Plan 9): sqlite against APE, Plan 9's POSIX layer, whose fcntl has no record
-+ * locks: the default VFS is "unix-dotfile", which locks with a directory (mkdir, an
-+ * exclusive create on Plan 9). Called at the end of sqlite3_initialize (SQLITE_EXTRA_INIT).
++ * 9front (Plan 9): sqlite's default VFS "plan9" (SQLITE_EXTRA_INIT, at the end of
++ * sqlite3_initialize). APE, Plan 9's POSIX layer, has no record locks (fcntl F_SETLK)
++ * and no shared mapping of files, which the unix VFS takes for its locks and for the
++ * WAL index (the -shm file). This VFS is the unix VFS without locks ("unix-none") for
++ * the I/O, and does the locks and the WAL index itself, in a segment of segment(3) per
++ * database (APE's shm_open, named after its path): every process that opens the
++ * database attaches the same memory.
++ *
++ * The segment: a header with a lock word, a table of owners (one per open connection
++ * to the main database: its process, its file lock level, its WAL index locks) and
++ * the WAL index's size, then the WAL index's regions. Every lock is a change of the
++ * owner table under the lock word, so a process that dies holds nothing for long: an
++ * owner whose process is gone (#p/PID) is removed when it is in the way, as the
++ * kernel drops a dead process's record locks on Unix. The segment goes (shm_unlink)
++ * when the last connection closes; one a crashed process leaves is taken up by the
++ * next opener (its dead owners removed, the WAL index rebuilt).
 + */
++#include <sys/types.h>
++#include <sys/mman.h>
++#include <fcntl.h>
++#include <sched.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
 +#include "sqlite3.h"
++
++enum {
++	Magic = 0x39716c74,	/* "9qlt" */
++	Nowner = 256,
++	Hdrsize = 4096,	/* the WAL index after it */
++	Nshmlock = 8,	/* SQLITE_SHM_NLOCK */
++};
++
++/* the segment's size (its addresses: pages only where used) */
++#define SEGSIZE	(sizeof(void *) == 8 ? (size_t)64*1024*1024 : (size_t)4*1024*1024)
++
++typedef struct Owner Owner;
++struct Owner {
++	int	pid;	/* 0: a free entry */
++	unsigned	serial;	/* the connection in its process */
++	unsigned char	level;	/* SQLITE_LOCK_* */
++	unsigned char	shmshared;	/* WAL index locks, a bit each */
++	unsigned char	shmexcl;
++	unsigned char	shmon;	/* has the WAL index mapped */
++};
++
++typedef struct Hdr Hdr;
++struct Hdr {
++	int	lock;	/* the holder's pid, 0 if free */
++	unsigned	magic;
++	unsigned	unlinked;	/* the last connection closed: open anew */
++	unsigned	shmsize;	/* the WAL index's bytes */
++	Owner	owner[Nowner];
++};
++
++/* a segment attached in this process */
++typedef struct Seg Seg;
++struct Seg {
++	char	name[64];
++	char	*base;
++	int	fd;
++	int	ref;	/* connections of this process */
++	Seg	*next;
++};
++
++typedef struct File File;
++struct File {
++	sqlite3_file	base;
++	Seg	*seg;	/* main database files only, else nil */
++	int	slot;	/* its Owner */
++	int	level;	/* without a segment */
++	sqlite3_file	real[];	/* the unix VFS's, "unix-none" */
++};
++
++static sqlite3_vfs *unixvfs;
++static sqlite3_vfs plan9vfs;
++static sqlite3_io_methods plan9io;
++static Seg *segs;	/* under SQLITE_MUTEX_STATIC_VFS3 */
++static unsigned serials;
++static Hdr *
++hdr(File *f)
++{
++	return (Hdr *)f->seg->base;
++}
++
++static int
++alive(int pid)
++{
++	char path[32];
++	int fd;
++
++	if(pid == getpid())
++		return 1;
++	snprintf(path, sizeof path, "#p/%d/status", pid);
++	if((fd = open(path, O_RDONLY)) < 0)
++		return 0;
++	close(fd);
++	return 1;
++}
++
++static void
++hlock(Hdr *h)
++{
++	int me, held;
++	unsigned n;
++
++	me = getpid();
++	for(n = 0;; n++){
++		held = 0;
++		if(__atomic_compare_exchange_n(&h->lock, &held, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
++			return;
++		/* its holder died within (a few instructions): take it */
++		if(n % 1024 == 1023 && held != me && !alive(held) &&
++		   __atomic_compare_exchange_n(&h->lock, &held, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
++			return;
++		sched_yield();
++	}
++}
++
++static void
++hunlock(Hdr *h)
++{
++	__atomic_store_n(&h->lock, 0, __ATOMIC_RELEASE);
++}
++
++/*
++ * whether o, another connection's owner, is in the way: if its process is gone,
++ * it is removed (under hlock) and is not
++ */
++static int
++other(File *f, Owner *o)
++{
++	if(o->pid == 0 || o == &hdr(f)->owner[f->slot])
++		return 0;
++	if(!alive(o->pid)){
++		memset(o, 0, sizeof *o);
++		return 0;
++	}
++	return 1;
++}
++
++static void
++segname(char *buf, size_t n, const char *path)
++{
++	unsigned long long h;
++
++	h = 14695981039346656037ULL;	/* FNV-1a */
++	for(; *path != 0; path++){
++		h ^= (unsigned char)*path;
++		h *= 1099511628211ULL;
++	}
++	snprintf(buf, n, "sqlite.%016llx", h);
++}
++
++/* a free entry of the owner table for a new connection, or -1; under hlock */
++static int
++newowner(Hdr *h)
++{
++	int i;
++
++	for(i = 0; i < Nowner; i++)
++		if(h->owner[i].pid == 0 || !alive(h->owner[i].pid)){
++			memset(&h->owner[i], 0, sizeof h->owner[i]);
++			h->owner[i].pid = getpid();
++			h->owner[i].serial = ++serials;
++			return i;
++		}
++	return -1;
++}
++
++/*
++ * the segment of the database at path, attached, with an owner for a new
++ * connection (*slot) taken in the same hold of the lock word that found the
++ * segment in use: the last connection's close removes it only when no owner is
++ * left. Under the VFS3 mutex.
++ */
++static Seg *
++segopen(const char *path, int *slot)
++{
++	char name[64];
++	Seg *s;
++	Hdr *h;
++	void *p;
++	int fd, try;
++
++	segname(name, sizeof name, path);
++	for(s = segs; s != NULL; s = s->next)
++		if(strcmp(s->name, name) == 0){
++			h = (Hdr *)s->base;
++			hlock(h);
++			*slot = newowner(h);
++			hunlock(h);
++			if(*slot < 0)
++				return NULL;
++			s->ref++;
++			return s;
++		}
++	for(try = 0; try < 100; try++){
++		/* another process may remove it between the steps: then anew */
++		if((fd = shm_open(name, O_RDWR|O_CREAT, 0600)) < 0)
++			continue;
++		if(ftruncate(fd, SEGSIZE) < 0 ||
++		   (p = mmap(NULL, SEGSIZE, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED){
++			close(fd);
++			continue;
++		}
++		h = p;
++		hlock(h);
++		if(h->unlinked){
++			hunlock(h);
++			munmap(p, SEGSIZE);
++			close(fd);
++			sched_yield();
++			continue;
++		}
++		if(h->magic != Magic){
++			memset(h->owner, 0, sizeof h->owner);
++			h->shmsize = 0;
++			h->magic = Magic;
++		}
++		*slot = newowner(h);
++		hunlock(h);
++		if(*slot < 0 || (s = sqlite3_malloc(sizeof *s)) == NULL){
++			if(*slot >= 0){
++				hlock(h);
++				memset(&h->owner[*slot], 0, sizeof(Owner));
++				hunlock(h);
++			}
++			munmap(p, SEGSIZE);
++			close(fd);
++			return NULL;
++		}
++		snprintf(s->name, sizeof s->name, "%s", name);
++		s->base = p;
++		s->fd = fd;
++		s->ref = 1;
++		s->next = segs;
++		segs = s;
++		return s;
++	}
++	return NULL;
++}
++
++/* under the VFS3 mutex */
++static void
++segclose(Seg *s)
++{
++	Seg **l;
++	Hdr *h;
++	int i, last;
++
++	if(--s->ref > 0)
++		return;
++	for(l = &segs; *l != s; l = &(*l)->next)
++		;
++	*l = s->next;
++	h = (Hdr *)s->base;
++	hlock(h);
++	last = 1;
++	for(i = 0; i < Nowner; i++)
++		if(h->owner[i].pid != 0){
++			if(alive(h->owner[i].pid)){
++				last = 0;
++				break;
++			}
++			memset(&h->owner[i], 0, sizeof h->owner[i]);
++		}
++	if(last){
++		h->unlinked = 1;
++		shm_unlink(s->name);
++	}
++	hunlock(h);
++	munmap(s->base, SEGSIZE);
++	close(s->fd);
++	sqlite3_free(s);
++}
++
++/*
++ * this connection's owner, under hlock, with the pid of the proc using it now:
++ * on Plan 9 each thread is a proc of its own, and a connection may outlive the
++ * thread that opened it (a dead proc's owner is removed when in the way)
++ */
++static Owner *
++mine(File *f)
++{
++	Owner *o;
++
++	o = &hdr(f)->owner[f->slot];
++	o->pid = getpid();
++	return o;
++}
++
++static int
++xclose(sqlite3_file *sf)
++{
++	File *f = (File *)sf;
++	sqlite3_mutex *m;
++	int r;
++
++	r = f->real->pMethods->xClose(f->real);
++	if(f->seg != NULL){
++		hlock(hdr(f));
++		memset(&hdr(f)->owner[f->slot], 0, sizeof(Owner));
++		hunlock(hdr(f));
++		m = sqlite3_mutex_alloc(SQLITE_MUTEX_STATIC_VFS3);
++		sqlite3_mutex_enter(m);
++		segclose(f->seg);
++		sqlite3_mutex_leave(m);
++		f->seg = NULL;
++	}
++	return r;
++}
++
++static int
++xread(sqlite3_file *f, void *p, int n, sqlite3_int64 off)
++{
++	return ((File *)f)->real->pMethods->xRead(((File *)f)->real, p, n, off);
++}
++
++static int
++xwrite(sqlite3_file *f, const void *p, int n, sqlite3_int64 off)
++{
++	return ((File *)f)->real->pMethods->xWrite(((File *)f)->real, p, n, off);
++}
++
++static int
++xtruncate(sqlite3_file *f, sqlite3_int64 size)
++{
++	return ((File *)f)->real->pMethods->xTruncate(((File *)f)->real, size);
++}
++
++static int
++xsync(sqlite3_file *f, int flags)
++{
++	return ((File *)f)->real->pMethods->xSync(((File *)f)->real, flags);
++}
++
++static int
++xfilesize(sqlite3_file *f, sqlite3_int64 *size)
++{
++	return ((File *)f)->real->pMethods->xFileSize(((File *)f)->real, size);
++}
++
++/*
++ * sqlite's file locks (os_unix.c's rules): SHARED while no other has PENDING or
++ * more; RESERVED for one at a time; EXCLUSIVE by way of PENDING (which keeps new
++ * SHARED out), once no other has SHARED; BUSY leaves the PENDING taken
++ */
++static int
++xlock(sqlite3_file *sf, int level)
++{
++	File *f = (File *)sf;
++	Hdr *h;
++	Owner *me, *o;
++	int i, r;
++
++	if(f->seg == NULL){
++		f->level = level;
++		return SQLITE_OK;
++	}
++	h = hdr(f);
++	hlock(h);
++	me = mine(f);
++	r = SQLITE_OK;
++	if(me->level >= level)
++		goto out;
++	for(i = 0; i < Nowner; i++){
++		o = &h->owner[i];
++		if(!other(f, o))
++			continue;
++		if(level == SQLITE_LOCK_SHARED && o->level >= SQLITE_LOCK_PENDING)
++			r = SQLITE_BUSY;
++		if(level == SQLITE_LOCK_RESERVED && o->level >= SQLITE_LOCK_RESERVED)
++			r = SQLITE_BUSY;
++		if(level == SQLITE_LOCK_EXCLUSIVE && me->level < SQLITE_LOCK_PENDING && o->level >= SQLITE_LOCK_PENDING)
++			r = SQLITE_BUSY;
++	}
++	if(r == SQLITE_OK && level == SQLITE_LOCK_EXCLUSIVE){
++		me->level = SQLITE_LOCK_PENDING;
++		for(i = 0; i < Nowner; i++)
++			if(other(f, &h->owner[i]) && h->owner[i].level >= SQLITE_LOCK_SHARED)
++				r = SQLITE_BUSY;
++	}
++	if(r == SQLITE_OK)
++		me->level = level;
++out:
++	hunlock(h);
++	return r;
++}
++
++static int
++xunlock(sqlite3_file *sf, int level)
++{
++	File *f = (File *)sf;
++
++	if(f->seg == NULL){
++		if(f->level > level)
++			f->level = level;
++		return SQLITE_OK;
++	}
++	hlock(hdr(f));
++	if(mine(f)->level > level)
++		mine(f)->level = level;
++	hunlock(hdr(f));
++	return SQLITE_OK;
++}
++
++static int
++xcheckreserved(sqlite3_file *sf, int *res)
++{
++	File *f = (File *)sf;
++	Hdr *h;
++	int i;
++
++	*res = 0;
++	if(f->seg == NULL){
++		*res = f->level >= SQLITE_LOCK_RESERVED;
++		return SQLITE_OK;
++	}
++	h = hdr(f);
++	hlock(h);
++	*res = h->owner[f->slot].level >= SQLITE_LOCK_RESERVED;
++	for(i = 0; i < Nowner; i++)
++		if(other(f, &h->owner[i]) && h->owner[i].level >= SQLITE_LOCK_RESERVED)
++			*res = 1;
++	hunlock(h);
++	return SQLITE_OK;
++}
++
++static int
++xfilecontrol(sqlite3_file *sf, int op, void *arg)
++{
++	File *f = (File *)sf;
++
++	if(op == SQLITE_FCNTL_LOCKSTATE){
++		if(f->seg == NULL)
++			*(int *)arg = f->level;
++		else{
++			hlock(hdr(f));
++			*(int *)arg = hdr(f)->owner[f->slot].level;
++			hunlock(hdr(f));
++		}
++		return SQLITE_OK;
++	}
++	return f->real->pMethods->xFileControl(f->real, op, arg);
++}
++
++static int
++xsectorsize(sqlite3_file *f)
++{
++	return ((File *)f)->real->pMethods->xSectorSize(((File *)f)->real);
++}
++
++static int
++xdevchar(sqlite3_file *f)
++{
++	return ((File *)f)->real->pMethods->xDeviceCharacteristics(((File *)f)->real);
++}
++
++/*
++ * the WAL index: region n is at Hdrsize + n*size in the segment. The first
++ * connection to map it (no other has it mapped) starts it empty, as the unix VFS
++ * truncates the -shm file then: what a crashed process left is rebuilt by sqlite.
++ */
++static int
++xshmmap(sqlite3_file *sf, int region, int size, int extend, void volatile **pp)
++{
++	File *f = (File *)sf;
++	Hdr *h;
++	Owner *me;
++	size_t end;
++	int i, first;
++
++	*pp = NULL;
++	if(f->seg == NULL)
++		return SQLITE_IOERR_SHMOPEN;
++	h = hdr(f);
++	end = Hdrsize + (size_t)(region + 1) * size;
++	if(end > SEGSIZE)
++		return SQLITE_IOERR_SHMSIZE;
++	hlock(h);
++	me = mine(f);
++	if(!me->shmon){
++		first = 1;
++		for(i = 0; i < Nowner; i++)
++			if(other(f, &h->owner[i]) && h->owner[i].shmon)
++				first = 0;
++		if(first)
++			h->shmsize = 0;
++		me->shmon = 1;
++	}
++	if(end - Hdrsize > h->shmsize){
++		if(!extend){
++			hunlock(h);
++			return SQLITE_OK;
++		}
++		memset(f->seg->base + Hdrsize + h->shmsize, 0, end - Hdrsize - h->shmsize);
++		h->shmsize = end - Hdrsize;
++	}
++	hunlock(h);
++	*pp = f->seg->base + Hdrsize + (size_t)region * size;
++	return SQLITE_OK;
++}
++
++static int
++xshmlock(sqlite3_file *sf, int ofst, int n, int flags)
++{
++	File *f = (File *)sf;
++	Hdr *h;
++	Owner *me, *o;
++	unsigned char mask;
++	int i, r;
++
++	if(f->seg == NULL || ofst < 0 || n < 1 || ofst + n > Nshmlock)
++		return SQLITE_IOERR_SHMLOCK;
++	mask = ((1u << n) - 1) << ofst;
++	h = hdr(f);
++	hlock(h);
++	me = mine(f);
++	r = SQLITE_OK;
++	if(flags & SQLITE_SHM_UNLOCK){
++		if(flags & SQLITE_SHM_SHARED)
++			me->shmshared &= ~mask;
++		else
++			me->shmexcl &= ~mask;
++	}else{
++		for(i = 0; i < Nowner; i++){
++			o = &h->owner[i];
++			if(!other(f, o))
++				continue;
++			if(o->shmexcl & mask)
++				r = SQLITE_BUSY;
++			if((flags & SQLITE_SHM_EXCLUSIVE) && (o->shmshared & mask))
++				r = SQLITE_BUSY;
++		}
++		if(r == SQLITE_OK){
++			if(flags & SQLITE_SHM_SHARED)
++				me->shmshared |= mask;
++			else
++				me->shmexcl |= mask;
++		}
++	}
++	hunlock(h);
++	return r;
++}
++
++static void
++xshmbarrier(sqlite3_file *f)
++{
++	(void)f;
++	__atomic_thread_fence(__ATOMIC_SEQ_CST);
++}
++
++static int
++xshmunmap(sqlite3_file *sf, int delete)
++{
++	File *f = (File *)sf;
++	Hdr *h;
++	Owner *me;
++	int i, last;
++
++	if(f->seg == NULL)
++		return SQLITE_OK;
++	h = hdr(f);
++	hlock(h);
++	me = &h->owner[f->slot];
++	me->shmon = 0;
++	me->shmshared = 0;
++	me->shmexcl = 0;
++	if(delete){
++		last = 1;
++		for(i = 0; i < Nowner; i++)
++			if(other(f, &h->owner[i]) && h->owner[i].shmon)
++				last = 0;
++		if(last)
++			h->shmsize = 0;
++	}
++	hunlock(h);
++	return SQLITE_OK;
++}
++
++static int
++xopen(sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *sf, int flags, int *outflags)
++{
++	File *f = (File *)sf;
++	sqlite3_mutex *m;
++	int r;
++
++	(void)vfs;
++	memset(f, 0, sizeof *f);
++	r = unixvfs->xOpen(unixvfs, name, f->real, flags, outflags);
++	if(r != SQLITE_OK)
++		return r;
++	if(name != NULL && (flags & SQLITE_OPEN_MAIN_DB)){
++		m = sqlite3_mutex_alloc(SQLITE_MUTEX_STATIC_VFS3);
++		sqlite3_mutex_enter(m);
++		f->seg = segopen(name, &f->slot);
++		sqlite3_mutex_leave(m);
++		if(f->seg == NULL){
++			f->real->pMethods->xClose(f->real);
++			return SQLITE_CANTOPEN;
++		}
++	}
++	sf->pMethods = &plan9io;
++	return SQLITE_OK;
++}
++
++static int
++xdelete(sqlite3_vfs *v, const char *name, int syncdir)
++{
++	(void)v;
++	return unixvfs->xDelete(unixvfs, name, syncdir);
++}
++
++static int
++xaccess(sqlite3_vfs *v, const char *name, int flags, int *res)
++{
++	(void)v;
++	return unixvfs->xAccess(unixvfs, name, flags, res);
++}
++
++static int
++xfullpathname(sqlite3_vfs *v, const char *name, int n, char *out)
++{
++	(void)v;
++	return unixvfs->xFullPathname(unixvfs, name, n, out);
++}
++
++static int
++xrandomness(sqlite3_vfs *v, int n, char *out)
++{
++	(void)v;
++	return unixvfs->xRandomness(unixvfs, n, out);
++}
++
++static int
++xsleep(sqlite3_vfs *v, int us)
++{
++	(void)v;
++	return unixvfs->xSleep(unixvfs, us);
++}
++
++static int
++xcurrenttime(sqlite3_vfs *v, double *t)
++{
++	(void)v;
++	return unixvfs->xCurrentTime(unixvfs, t);
++}
++
++static int
++xgetlasterror(sqlite3_vfs *v, int n, char *buf)
++{
++	(void)v;
++	return unixvfs->xGetLastError(unixvfs, n, buf);
++}
++
++static int
++xcurrenttime64(sqlite3_vfs *v, sqlite3_int64 *t)
++{
++	(void)v;
++	return unixvfs->xCurrentTimeInt64(unixvfs, t);
++}
 +
 +int
 +sqlite3_plan9_init(const char *unused)
 +{
 +	(void)unused;
-+	return sqlite3_vfs_register(sqlite3_vfs_find("unix-dotfile"), 1);
++	if((unixvfs = sqlite3_vfs_find("unix-none")) == NULL)
++		return SQLITE_ERROR;
++	plan9io.iVersion = 2;
++	plan9io.xClose = xclose;
++	plan9io.xRead = xread;
++	plan9io.xWrite = xwrite;
++	plan9io.xTruncate = xtruncate;
++	plan9io.xSync = xsync;
++	plan9io.xFileSize = xfilesize;
++	plan9io.xLock = xlock;
++	plan9io.xUnlock = xunlock;
++	plan9io.xCheckReservedLock = xcheckreserved;
++	plan9io.xFileControl = xfilecontrol;
++	plan9io.xSectorSize = xsectorsize;
++	plan9io.xDeviceCharacteristics = xdevchar;
++	plan9io.xShmMap = xshmmap;
++	plan9io.xShmLock = xshmlock;
++	plan9io.xShmBarrier = xshmbarrier;
++	plan9io.xShmUnmap = xshmunmap;
++	plan9vfs.iVersion = 2;
++	plan9vfs.szOsFile = sizeof(File) + unixvfs->szOsFile;
++	plan9vfs.mxPathname = unixvfs->mxPathname;
++	plan9vfs.zName = "plan9";
++	plan9vfs.xOpen = xopen;
++	plan9vfs.xDelete = xdelete;
++	plan9vfs.xAccess = xaccess;
++	plan9vfs.xFullPathname = xfullpathname;
++	plan9vfs.xRandomness = xrandomness;
++	plan9vfs.xSleep = xsleep;
++	plan9vfs.xCurrentTime = xcurrenttime;
++	plan9vfs.xGetLastError = xgetlasterror;
++	plan9vfs.xCurrentTimeInt64 = xcurrenttime64;
++	return sqlite3_vfs_register(&plan9vfs, 1);
 +}
