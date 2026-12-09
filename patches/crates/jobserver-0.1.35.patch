@@ -1,0 +1,29 @@
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -381,6 +381,12 @@
+     ///
+     /// On platforms other than Unix and Windows this panics.
+     pub fn configure(&self, cmd: &mut Command) {
++        // 9front: a jobserver within the process only (wasm.rs): the child runs without one
++        #[cfg(target_os = "plan9")]
++        {
++            let _ = cmd;
++            return;
++        }
+         cmd.env("CARGO_MAKEFLAGS", &self.mflags_env());
+         self.inner.configure(cmd);
+     }
+@@ -404,6 +410,12 @@
+     ///
+     /// On platforms other than Unix and Windows this panics.
+     pub fn configure_make(&self, cmd: &mut Command) {
++        // 9front: a jobserver within the process only (wasm.rs): the child runs without one
++        #[cfg(target_os = "plan9")]
++        {
++            let _ = cmd;
++            return;
++        }
+         let value = self.mflags_env();
+         cmd.env("CARGO_MAKEFLAGS", &value);
+         cmd.env("MAKEFLAGS", &value);

@@ -1,0 +1,50 @@
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -41,9 +41,13 @@
+ use std::time::{Duration, SystemTime, UNIX_EPOCH};
+ 
+ cfg_if::cfg_if! {
+-    if #[cfg(rust_199)] {
+-        // Everything is implemented with `std`.
+-    } else if #[cfg(target_os = "redox")] {
++    if #[cfg(target_os = "redox")] {
++        #[path = "redox.rs"]
++        mod imp;
++    } else if #[cfg(target_os = "plan9")] {
++        #[path = "plan9.rs"]
++        mod imp;
++    } else if #[cfg(windows)] {
+         #[path = "redox.rs"]
+         mod imp;
+     } else if #[cfg(windows)] {
+diff -ruN a/src/plan9.rs b/src/plan9.rs
+--- a/src/plan9.rs
++++ b/src/plan9.rs
+@@ -0,0 +1,26 @@
++//! 9front (Plan 9): times of stat(5), in seconds; set through std (wstat).
++use crate::FileTime;
++use std::fs;
++use std::io;
++use std::path::Path;
++
++pub fn set_symlink_file_times(p: &Path, atime: FileTime, mtime: FileTime) -> io::Result<()> {
++    // no symbolic links: the file itself
++    open(p)?.set_times(fs::FileTimes::new().set_accessed(atime.into()).set_modified(mtime.into()))
++}
++
++pub fn from_last_modification_time(meta: &fs::Metadata) -> FileTime {
++    FileTime::from_system_time(meta.modified().unwrap_or(std::time::UNIX_EPOCH))
++}
++
++pub fn from_last_access_time(meta: &fs::Metadata) -> FileTime {
++    FileTime::from_system_time(meta.accessed().unwrap_or(std::time::UNIX_EPOCH))
++}
++
++pub fn from_creation_time(_meta: &fs::Metadata) -> Option<FileTime> {
++    None
++}
++
++pub fn open(path: &Path) -> io::Result<fs::File> {
++    fs::File::open(path)
++}

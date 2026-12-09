@@ -1,0 +1,12 @@
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3579,6 +3579,8 @@
+                         if matches!(
+                             target.os,
+                             "linux" | "freebsd" | "netbsd" | "managarm" | "redox"
++                                // 9front: rv64gc, lp64d (its gcc, rustc's riscv64gc-unknown-plan9)
++                                | "plan9"
+                         ) {
+                             cmd.push_args(&["-march=rv64gc", "-mabi=lp64d"]);
+                         } else {

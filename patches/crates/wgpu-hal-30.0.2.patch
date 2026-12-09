@@ -1,0 +1,12 @@
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -203,6 +203,8 @@
+ //! [wiki-debug]: https://github.com/gfx-rs/wgpu/wiki/Debugging-wgpu-Applications
+ 
+ #![no_std]
++// `-Znext-solver` requires deeper recursion limits (at least for now) to prove Send/Sync
++#![recursion_limit = "256"]
+ #![cfg_attr(docsrs, feature(doc_cfg))]
+ #![allow(
+     // this happens on the GL backend, where it is both thread safe and non-thread safe in the same code.
