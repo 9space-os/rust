@@ -68,6 +68,6 @@ wgpu-hal-31_0_1 = { package = "wgpu-hal", path = "@TOP@/crates/wgpu-hal-31.0.1" 
 cc-1_12_0 = { package = "cc", path = "@TOP@/crates/cc-1.12.0" }
 # Cranelift's JIT (Newspeak's VM): target-lexicon knows plan9, region's memory is segments,
 # cranelift-jit's executable memory segments flushed by segflush(2), its libcalls from a table
-target-lexicon = { package = "target-lexicon", path = "@TOP@/crates/target-lexicon-0.13.5" }
+target-lexicon = { package = "target-lexicon", path = "@TOP@/crates/target-lexicon-0.13.6" }
 region = { package = "region", path = "@TOP@/crates/region-3.0.2" }
-cranelift-jit = { package = "cranelift-jit", path = "@TOP@/crates/cranelift-jit-0.134.3" }
+cranelift-jit = { package = "cranelift-jit", path = "@TOP@/crates/cranelift-jit-0.138.1" }

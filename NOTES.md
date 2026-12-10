@@ -913,9 +913,10 @@ the test needs a kernel with that fix.
 
 ## Cranelift's JIT on plan9 (2026-12-10)
 
-For Newspeak's VM (a Rust VM with a Cranelift JIT, ported to 9space): cranelift-jit 0.134.3,
-region 3.0.2 and target-lexicon 0.13.5 in `patches/crates`, `segflush` in the libc series
-(0009).
+For Newspeak's VM (a Rust VM with a Cranelift JIT, ported to 9space): cranelift-jit 0.138.1,
+region 3.0.2 and target-lexicon 0.13.6 in `patches/crates`, `segflush` in the libc series
+(0009). (First made for cranelift-jit 0.134.3 and target-lexicon 0.13.5; carried to the
+VM's Cranelift 0.138 the same day, the patches applied with offsets only.)
 
 - target-lexicon: `OperatingSystem::Plan9` ("plan9"); its calling convention is System V
   (gcc's and clang's for the plan9 targets). Without it the build script of target-lexicon
