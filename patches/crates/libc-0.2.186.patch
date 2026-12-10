@@ -19,7 +19,7 @@ diff -ruN a/src/lib.rs b/src/lib.rs
 diff -ruN a/src/plan9.rs b/src/plan9.rs
 --- a/src/plan9.rs
 +++ b/src/plan9.rs
-@@ -0,0 +1,511 @@
+@@ -0,0 +1,520 @@
 +//! 9front (Plan 9): the system's own C library, `<libc.h>` (`/$objtype/lib.gcc/libc.a`).
 +//!
 +//! These are the declarations as 9front's gcc port compiles them (`/$objtype/include/u.h`
@@ -152,6 +152,13 @@ diff -ruN a/src/plan9.rs b/src/plan9.rs
 +/* segattach */
 +pub const SG_RONLY: c_int = 0o040;
 +pub const SG_CEXEC: c_int = 0o100;
++
++/* segprot (9space: rights of pages, segflush(2)) */
++pub const SEGPNONE: c_int = 0;
++pub const SEGPREAD: c_int = 1;
++pub const SEGPWRITE: c_int = 2;
++pub const SEGPEXEC: c_int = 4;
++pub const SEGPDEFAULT: c_int = 8;
 +
 +/* noted */
 +pub const NCONT: c_int = 0;
@@ -365,6 +372,8 @@ diff -ruN a/src/plan9.rs b/src/plan9.rs
 +    pub fn segfree(va: *mut c_void, len: size_t) -> c_int;
 +    #[link_name = "__p9_segflush"]
 +    pub fn segflush(va: *mut c_void, len: size_t) -> c_int;
++    #[link_name = "__p9_segprot"]
++    pub fn segprot(va: *mut c_void, len: size_t, prot: c_int) -> c_int;
 +    #[link_name = "__p9_segbrk"]
 +    pub fn segbrk(saddr: *mut c_void, addr: *mut c_void) -> *mut c_void;
 +

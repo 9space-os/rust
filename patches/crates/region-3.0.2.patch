@@ -14,18 +14,17 @@ diff -ruN a/src/os/mod.rs b/src/os/mod.rs
 diff -ruN a/src/os/plan9.rs b/src/os/plan9.rs
 --- a/src/os/plan9.rs
 +++ b/src/os/plan9.rs
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,142 @@
 +//! 9front (Plan 9, 9space): memory is a segment of the process (segattach(2)).
 +//!
-+//! Plan 9 has no mmap and no per-page protection. An allocation is a segment of
-+//! its own (class "memory", zero-filled, its pages made when touched); `free`
-+//! detaches it. Rights belong to the whole segment and only widen: a segment is
-+//! readable and writable, and segflush(2) makes it executable as well (the
-+//! kernel maps a flushed segment's pages executable, port/fault.c). So `alloc`
-+//! and `protect` with EXECUTE flush the segment (all of it: writable and
-+//! executable at once, there is no W^X); a narrower protection (READ, NONE) is
-+//! accepted and changes nothing. `lock` and `unlock` do nothing (no mlock).
-+//! `query` reads the process's segments from /proc/<pid>/segment.
++//! Plan 9 has no mmap. An allocation is a segment of its own (class "memory",
++//! zero-filled, its pages made when touched); `free` detaches it. 9space's
++//! segprot(2) gives pages rights of their own (`protect`): none, read, write,
++//! execute, never write and execute at once (W^X: the kernel refuses it); a
++//! page made executable has its instruction cache flushed by the kernel.
++//! `lock` and `unlock` do nothing (no mlock). `query` reads the process's
++//! segments from /proc/<pid>/segment, which shows a segment's rights, not
++//! its pages'.
 +use crate::{Error, Protection, Region, Result};
 +use std::io;
 +
@@ -39,7 +38,7 @@ diff -ruN a/src/os/plan9.rs b/src/os/plan9.rs
 +  if p as isize == -1 {
 +    return Err(Error::SystemCall(io::Error::last_os_error()));
 +  }
-+  if protection.contains(Protection::EXECUTE) {
++  if protection != Protection::READ_WRITE {
 +    if let Err(e) = protect(p as *const (), size, protection) {
 +      libc::segdetach(p);
 +      return Err(e);
@@ -56,10 +55,17 @@ diff -ruN a/src/os/plan9.rs b/src/os/plan9.rs
 +}
 +
 +pub unsafe fn protect(base: *const (), size: usize, protection: Protection) -> Result<()> {
-+  if !protection.contains(Protection::EXECUTE) {
-+    return Ok(());
++  let mut prot = libc::SEGPNONE;
++  if protection.contains(Protection::READ) {
++    prot |= libc::SEGPREAD;
 +  }
-+  match libc::segflush(base as *mut _, size) {
++  if protection.contains(Protection::WRITE) {
++    prot |= libc::SEGPWRITE;
++  }
++  if protection.contains(Protection::EXECUTE) {
++    prot |= libc::SEGPEXEC;
++  }
++  match libc::segprot(base as *mut _, size, prot) {
 +    0 => Ok(()),
 +    _ => Err(Error::SystemCall(io::Error::last_os_error())),
 +  }
@@ -128,7 +134,7 @@ diff -ruN a/src/os/plan9.rs b/src/os/plan9.rs
 +  Some(Region {
 +    base: base as *const _,
 +    protection,
-+    // a flushed segment is executable too; /proc does not say which are
++    // a page may be made executable (segprot); /proc does not say which may
 +    max_protection: Protection::READ_WRITE_EXECUTE,
 +    shared: refs > 1 || kind == "Shared",
 +    size: top.checked_sub(base)?,

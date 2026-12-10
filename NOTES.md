@@ -922,16 +922,15 @@ VM's Cranelift 0.138 the same day, the patches applied with offsets only.)
   (gcc's and clang's for the plan9 targets). Without it the build script of target-lexicon
   panics on the target name, and Cranelift (cranelift-native's host triple) cannot build.
 - region: `src/os/plan9.rs`. An allocation is a segment of its own (segattach "memory"),
-  free detaches it; protect with EXECUTE is segflush(2) (the kernel maps the pages of a
-  flushed segment executable, port/fault.c, writable too: no W^X), a narrower protection
-  changes nothing (rights belong to the segment and only widen); lock/unlock do nothing;
-  query reads /proc/<pid>/segment (sorted by address).
+  free detaches it; protect is 9space's segprot(2) (rights of single pages: none, read,
+  write, execute; write and execute at once refused, W^X); lock/unlock do nothing;
+  query reads /proc/<pid>/segment (sorted by address; a segment's rights, not its pages').
 - cranelift-jit: `src/plan9.rs`. Its default memory (SystemMemoryProvider, memmap2's
   anonymous maps, which Plan 9 lacks) takes page runs of process-wide arenas: 64 MB
-  segments, segflushed once when attached, before any page is touched, so each page is
-  executable from its first fault; a freed run goes back (segfree, its pages to the
-  system). A finalized module's code needs no segflush on x86 (coherent instruction cache;
-  a segflush flushes the MMU of every proc sharing the segment); elsewhere region's. The
+  segments, readable and writable; a finalized module's code is made readable and
+  executable (region's protect: segprot, the kernel flushes the instruction cache), the
+  read-only data read only; a freed run goes back (segfree, its pages to the system, and
+  segprot SEGPDEFAULT: writable again). The
   libcalls of `default_libcall_names` (ceil, floor, trunc, nearbyint, fma, memcpy, memmove,
   memset, memcmp) come from a table of wrappers in place of dlsym.
 
@@ -949,3 +948,11 @@ Verified in the instance (~/9space, kernel with the fix), Newspeak's VM with the
 cargo-plan9.toml): AWFY Richards 0.64 s (interpreter 1.75 s), NBody 0.74 s (3.15 s),
 DeltaBlue 110 ms (118 ms); the hosted compiler's snapshot byte-identical to Linux's; its
 integration tests 8/8, the JIT's among them.
+
+### W^X (2026-12-10)
+
+First the JIT's memory was writable and executable at once (segflush(2): 9front has rights
+per segment only). 9space's kernel now has rights of single pages, segprot(2) (tree
+MEMORY.md, segflush(2)), in the libc series (0010: `segprot`, `SEGP*`); region's protect and
+cranelift-jit's memory use it: code is written, then made readable and executable, never
+both. A Newspeak VM built after this links `__p9_segprot` and no segflush.

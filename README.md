@@ -33,8 +33,9 @@ Native Plan 9 calls go through the `libc` crate (its functions are bound to `__p
 `scripts/crates-patch.sh diff` warns about such declarations in the crate patches.
 
 Cranelift's JIT (cranelift-jit, region, target-lexicon; NOTES.md, "Cranelift's JIT on
-plan9"): executable memory is a segment made executable by segflush(2), the libcalls come
-from a table (no dlsym). It needs a kernel with 9front's segflush fix of 2026-12-09.
+plan9"): code memory is segments whose pages are made executable by 9space's segprot(2)
+after they were written (W^X: never writable and executable at once), the libcalls come
+from a table (no dlsym). It needs a 9space kernel with segprot (2026-12-10).
 
 ## Window system crates
 
