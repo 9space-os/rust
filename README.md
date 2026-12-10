@@ -32,6 +32,10 @@ Native Plan 9 calls go through the `libc` crate (its functions are bound to `__p
 `#[link_name = "__p9_open"]` & co.: a plain `extern "C" { fn open(...) }` is APE's open.
 `scripts/crates-patch.sh diff` warns about such declarations in the crate patches.
 
+Cranelift's JIT (cranelift-jit, region, target-lexicon; NOTES.md, "Cranelift's JIT on
+plan9"): executable memory is a segment made executable by segflush(2), the libcalls come
+from a table (no dlsym). It needs a kernel with 9front's segflush fix of 2026-12-09.
+
 ## Window system crates
 
 For Rust programs in windows of wsys or rio (9space's ui plan): winit,

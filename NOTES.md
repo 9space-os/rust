@@ -910,3 +910,41 @@ gone, integrity_check ok, the next writer goes on after 0.1 s), no segment left;
 stress mode. It found a kernel bug: with mount -C (lib/namespace's root) a reader kept a
 stale copy of a file another process wrote (the tree's port/cache.c, patch-upstream 0125);
 the test needs a kernel with that fix.
+
+## Cranelift's JIT on plan9 (2026-12-10)
+
+For Newspeak's VM (a Rust VM with a Cranelift JIT, ported to 9space): cranelift-jit 0.134.3,
+region 3.0.2 and target-lexicon 0.13.5 in `patches/crates`, `segflush` in the libc series
+(0009).
+
+- target-lexicon: `OperatingSystem::Plan9` ("plan9"); its calling convention is System V
+  (gcc's and clang's for the plan9 targets). Without it the build script of target-lexicon
+  panics on the target name, and Cranelift (cranelift-native's host triple) cannot build.
+- region: `src/os/plan9.rs`. An allocation is a segment of its own (segattach "memory"),
+  free detaches it; protect with EXECUTE is segflush(2) (the kernel maps the pages of a
+  flushed segment executable, port/fault.c, writable too: no W^X), a narrower protection
+  changes nothing (rights belong to the segment and only widen); lock/unlock do nothing;
+  query reads /proc/<pid>/segment (sorted by address).
+- cranelift-jit: `src/plan9.rs`. Its default memory (SystemMemoryProvider, memmap2's
+  anonymous maps, which Plan 9 lacks) takes page runs of process-wide arenas: 64 MB
+  segments, segflushed once when attached, before any page is touched, so each page is
+  executable from its first fault; a freed run goes back (segfree, its pages to the
+  system). A finalized module's code needs no segflush on x86 (coherent instruction cache;
+  a segflush flushes the MMU of every proc sharing the segment); elsewhere region's. The
+  libcalls of `default_libcall_names` (ceil, floor, trunc, nearbyint, fma, memcpy, memmove,
+  memset, memcmp) come from a table of wrappers in place of dlsym.
+
+The first JIT run hung in the kernel: segflush of a fresh segment never returned (the proc
+unkillable, spinning). 9front's typo in segflush1's page rounding (`from &= ~(BY2PG)`,
+fixed upstream 2026-12-09, 4caf6c1b3, merged to main the same day) sent the page loop
+below the segment whenever the start had bit 12 set (Newspeak's arena at 0x7ffffafff000).
+A kernel from before the merge hangs a JIT; the instance had one until its update.
+
+`scripts/crates-patch.sh diff` leaves out cargo's `.cargo-ok` (its content differs between
+the registry's unpackings: it put a hunk into seven unrelated patches).
+
+Verified in the instance (~/9space, kernel with the fix), Newspeak's VM with the JIT
+(newspeak_new, plan9/: a package of its own with its own Cargo.lock, cargo --config
+cargo-plan9.toml): AWFY Richards 0.64 s (interpreter 1.75 s), NBody 0.74 s (3.15 s),
+DeltaBlue 110 ms (118 ms); the hosted compiler's snapshot byte-identical to Linux's; its
+integration tests 8/8, the JIT's among them.

@@ -1,0 +1,153 @@
+diff -ruN a/src/os/mod.rs b/src/os/mod.rs
+--- a/src/os/mod.rs
++++ b/src/os/mod.rs
+@@ -45,3 +45,9 @@
+ 
+ #[cfg(target_os = "netbsd")]
+ pub use self::netbsd::*;
++
++#[cfg(target_os = "plan9")]
++mod plan9;
++
++#[cfg(target_os = "plan9")]
++pub use self::plan9::*;
+diff -ruN a/src/os/plan9.rs b/src/os/plan9.rs
+--- a/src/os/plan9.rs
++++ b/src/os/plan9.rs
+@@ -0,0 +1,136 @@
++//! 9front (Plan 9, 9space): memory is a segment of the process (segattach(2)).
++//!
++//! Plan 9 has no mmap and no per-page protection. An allocation is a segment of
++//! its own (class "memory", zero-filled, its pages made when touched); `free`
++//! detaches it. Rights belong to the whole segment and only widen: a segment is
++//! readable and writable, and segflush(2) makes it executable as well (the
++//! kernel maps a flushed segment's pages executable, port/fault.c). So `alloc`
++//! and `protect` with EXECUTE flush the segment (all of it: writable and
++//! executable at once, there is no W^X); a narrower protection (READ, NONE) is
++//! accepted and changes nothing. `lock` and `unlock` do nothing (no mlock).
++//! `query` reads the process's segments from /proc/<pid>/segment.
++use crate::{Error, Protection, Region, Result};
++use std::io;
++
++pub fn page_size() -> usize {
++  // BY2PG of every 9front port 9space builds (amd64, 386, arm64, riscv64)
++  4096
++}
++
++pub unsafe fn alloc(base: *const (), size: usize, protection: Protection) -> Result<*const ()> {
++  let p = libc::segattach(0, b"memory\0".as_ptr().cast(), base as *mut _, size);
++  if p as isize == -1 {
++    return Err(Error::SystemCall(io::Error::last_os_error()));
++  }
++  if protection.contains(Protection::EXECUTE) {
++    if let Err(e) = protect(p as *const (), size, protection) {
++      libc::segdetach(p);
++      return Err(e);
++    }
++  }
++  Ok(p as *const ())
++}
++
++pub unsafe fn free(base: *const (), _size: usize) -> Result<()> {
++  match libc::segdetach(base as *mut _) {
++    0 => Ok(()),
++    _ => Err(Error::SystemCall(io::Error::last_os_error())),
++  }
++}
++
++pub unsafe fn protect(base: *const (), size: usize, protection: Protection) -> Result<()> {
++  if !protection.contains(Protection::EXECUTE) {
++    return Ok(());
++  }
++  match libc::segflush(base as *mut _, size) {
++    0 => Ok(()),
++    _ => Err(Error::SystemCall(io::Error::last_os_error())),
++  }
++}
++
++pub fn lock(_base: *const (), _size: usize) -> Result<()> {
++  Ok(())
++}
++
++pub fn unlock(_base: *const (), _size: usize) -> Result<()> {
++  Ok(())
++}
++
++pub struct QueryIter {
++  regions: std::vec::IntoIter<Region>,
++  upper_bound: usize,
++}
++
++impl QueryIter {
++  pub fn new(origin: *const (), size: usize) -> Result<Self> {
++    let path = format!("/proc/{}/segment", std::process::id());
++    let text = std::fs::read_to_string(path).map_err(Error::SystemCall)?;
++    let mut regions = Vec::new();
++    for line in text.lines() {
++      regions.push(parse_segment_line(line).ok_or_else(|| Error::ProcfsInput(line.to_string()))?);
++    }
++    // the process's segments are listed in its table's order, not by address
++    regions.sort_by_key(|r| r.base as usize);
++    Ok(Self {
++      regions: regions.into_iter(),
++      upper_bound: (origin as usize).saturating_add(size),
++    })
++  }
++
++  pub fn upper_bound(&self) -> usize {
++    self.upper_bound
++  }
++}
++
++impl Iterator for QueryIter {
++  type Item = Result<Region>;
++
++  fn next(&mut self) -> Option<Self::Item> {
++    self.regions.next().map(Ok)
++  }
++}
++
++/// A line of /proc/<pid>/segment (devproc.c: "%-6s %c%c %8p %8p %4ld": the
++/// segment's kind, F (fault: no access) or R (read-only) or a blank, P
++/// (profiled) or a blank, base, top, references).
++fn parse_segment_line(line: &str) -> Option<Region> {
++  let kind = line.get(..6)?.trim_end();
++  let access = line.get(7..8)?;
++  let mut rest = line.get(9..)?.split_whitespace();
++  let hex = |s: &str| usize::from_str_radix(s.trim_start_matches("0x"), 16).ok();
++  let base = hex(rest.next()?)?;
++  let top = hex(rest.next()?)?;
++  let refs: usize = rest.next()?.parse().ok()?;
++  let protection = match access {
++    "F" => Protection::NONE,
++    "R" if kind == "Text" => Protection::READ_EXECUTE,
++    "R" => Protection::READ,
++    _ if kind == "Text" => Protection::READ_WRITE_EXECUTE,
++    _ => Protection::READ_WRITE,
++  };
++  Some(Region {
++    base: base as *const _,
++    protection,
++    // a flushed segment is executable too; /proc does not say which are
++    max_protection: Protection::READ_WRITE_EXECUTE,
++    shared: refs > 1 || kind == "Shared",
++    size: top.checked_sub(base)?,
++    ..Default::default()
++  })
++}
++
++#[cfg(test)]
++mod tests {
++  use super::*;
++
++  #[test]
++  fn segment_lines_are_parsed() {
++    let text = parse_segment_line("Text   R  0000000000200000 0000000000313000    1").unwrap();
++    assert_eq!(text.base as usize, 0x200000);
++    assert_eq!(text.size, 0x113000);
++    assert_eq!(text.protection, Protection::READ_EXECUTE);
++    let bss = parse_segment_line("Bss       0000000000400000 0000000000500000    1").unwrap();
++    assert_eq!(bss.protection, Protection::READ_WRITE);
++    assert!(!bss.shared);
++  }
++}

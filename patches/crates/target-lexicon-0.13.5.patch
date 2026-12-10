@@ -1,0 +1,38 @@
+diff -ruN a/src/targets.rs b/src/targets.rs
+--- a/src/targets.rs
++++ b/src/targets.rs
+@@ -731,6 +731,7 @@
+     Netbsd,
+     None_,
+     Openbsd,
++    Plan9,
+     Psp,
+     Redox,
+     Solaris,
+@@ -793,6 +794,7 @@
+             Netbsd => Cow::Borrowed("netbsd"),
+             None_ => Cow::Borrowed("none"),
+             Openbsd => Cow::Borrowed("openbsd"),
++            Plan9 => Cow::Borrowed("plan9"),
+             Psp => Cow::Borrowed("psp"),
+             Redox => Cow::Borrowed("redox"),
+             Solaris => Cow::Borrowed("solaris"),
+@@ -1644,6 +1646,7 @@
+             "netbsd" => Netbsd,
+             "none" => None_,
+             "openbsd" => Openbsd,
++            "plan9" => Plan9,
+             "psp" => Psp,
+             "redox" => Redox,
+             "solaris" => Solaris,
+diff -ruN a/src/triple.rs b/src/triple.rs
+--- a/src/triple.rs
++++ b/src/triple.rs
+@@ -138,6 +138,7 @@
+             | OperatingSystem::Linux
+             | OperatingSystem::Netbsd
+             | OperatingSystem::Openbsd
++            | OperatingSystem::Plan9
+             | OperatingSystem::Redox
+             | OperatingSystem::Solaris => CallingConvention::SystemV,
+             OperatingSystem::Windows => CallingConvention::WindowsFastcall,

@@ -42,8 +42,9 @@ diff)
 		c=$(basename "$d")
 		e=$(printf '%s' "$c" | sed 's/[.+]/\\&/g')	# the name in a regular expression
 		pub=$(published "$c")
-		(cd "$(dirname "$pub")" && diff -ruN --exclude=target "$c" "$d" || true) |
-			sed -E "s|^diff -ruN '--exclude=target' $e/([^ ]*) $TOP/crates/$e/.*|diff -ruN a/\\1 b/\\1|;
+		# not cargo's unpack marker .cargo-ok (its content differs between registries' unpackings)
+		(cd "$(dirname "$pub")" && diff -ruN --exclude=target --exclude=.cargo-ok "$c" "$d" || true) |
+			sed -E "s|^diff -ruN '--exclude=target' '--exclude=.cargo-ok' $e/([^ ]*) $TOP/crates/$e/.*|diff -ruN a/\\1 b/\\1|;
 				s|^--- $e/([^\t]*).*|--- a/\\1|; s|^\\+\\+\\+ $TOP/crates/$e/([^\t]*).*|+++ b/\\1|" > "$P/$c.patch"
 			# (no local paths, no file times: the same crates give the same patches)
 		[ -s "$P/$c.patch" ] || rm "$P/$c.patch"
