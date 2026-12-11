@@ -956,3 +956,14 @@ per segment only). 9space's kernel now has rights of single pages, segprot(2) (t
 MEMORY.md, segflush(2)), in the libc series (0010: `segprot`, `SEGP*`); region's protect and
 cranelift-jit's memory use it: code is written, then made readable and executable, never
 both. A Newspeak VM built after this links `__p9_segprot` and no segflush.
+
+## 2026-12-11: riscv64's stage-1 std again; tests/guest.sh fails a guest that did not boot
+SpiderMonkey alone (browser/tests/jsrun) wanted riscv64gc-unknown-plan9's std, which the
+last build-toolchains left out. Trap: `./x build --stage 1 library --target
+riscv64gc-unknown-plan9` alone makes the stage-1 sysroot hold that target and the host's
+only (amd64's, 386's, arm64's std gone from `build/host/stage1/lib/rustlib`); with every
+target at once, as build-toolchains' rust-stage1 step, they are back in seconds (their builds
+stay in stage1-std, the files keep their times, so cargostd keeps the cargo caches).
+tests/guest.sh printed nothing and passed when the guest never booted (arm64 with MEM=4096:
+boot-cli.sh's virt has highmem=off, QEMU refuses): its log is shown only from
+`init: starting`. Now a log without that line is printed whole and the script fails.

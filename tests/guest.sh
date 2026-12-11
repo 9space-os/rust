@@ -82,4 +82,11 @@ if [ $st = 124 ]; then
 	tr -d '\r' < "$CLI_DIR/console.log" | sed -n '/^init: starting/,$p'
 	exit 124
 fi
+# a guest that never came to its rc (QEMU refused its options, the kernel died): the
+# whole log and a failure, not an empty run that passed
+if ! grep -q '^init: starting' "$T/log"; then
+	echo "guest.sh: the guest did not boot (status $st); its log:"
+	tr -d '\r' < "$T/log" | tail -40
+	exit 1
+fi
 tr -d '\r' < "$T/log" | sed -n '/^init: starting/,$p'
