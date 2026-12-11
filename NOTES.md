@@ -967,3 +967,44 @@ stay in stage1-std, the files keep their times, so cargostd keeps the cargo cach
 tests/guest.sh printed nothing and passed when the guest never booted (arm64 with MEM=4096:
 boot-cli.sh's virt has highmem=off, QEMU refuses): its log is shown only from
 `init: starting`. Now a log without that line is printed whole and the script fails.
+
+## rust-analyzer (2026-12-11)
+
+rust-analyzer on 9space, for acme through acme-lsp (dist/wiki/Developing.md), amd64.
+- **The server**: `scripts/build-rust-analyzer.sh` builds it as `scripts/build-cargo.sh`
+  builds cargo: the standalone build (crates.io's `ra_ap_*` in place of the compiler's
+  crates), as rust-analyzer's own releases; `tests/out/ra-port/T/release/rust-analyzer`,
+  55 MB. stdx's `read2` had no plan9 arm (unix: poll and O_NONBLOCK, which Plan 9's pipes
+  lack): the same as cargo-util's on plan9, a thread per pipe.
+- **inventory**: salsa registers its parts through inventory; the archive's lock (and its
+  vendor/) has 0.3.24, which our patch (crates/inventory-0.3.25, `.init_array` on plan9) does
+  not reach ("patch ... was not used in the crate graph"), and rust-analyzer panicked at once:
+  "ingredient `salsa::input::JarImpl<base_db::AllCrates>` was not registered". The script
+  takes 0.3.25 into the build's lock (`cargo update --precise`, dist/expected-changes); the
+  lock in git stays the archive's, beside its vendor/. Check after a nightly update: cargo's
+  "was not used" warnings name a patched crate whose locked version the patch misses.
+- **Proc macros**: `rust-analyzer-proc-macro-srv` needs the compiler's crates (rustc_metadata
+  loads the macros); bootstrap builds it: `./x build --stage 2 --host T --target T
+  rust-analyzer-proc-macro-srv`, static as rustfmt (Part 13: the crates' `extern crate
+  rustc_driver` left out on plan9). It loads a proc macro with
+  `rustc_metadata::locator::get_proc_macros`, which on plan9 starts the macro's program
+  (`remote::load`, Part 7): no code of its own for Plan 9 beyond `dylib.rs`'s copy helper
+  (unix's: the program runs where it is). rust-analyzer finds it in the sysroot,
+  `libexec/rust-analyzer-proc-macro-srv` (install.sh). 10 MB stripped.
+- **std's sources**: `./x dist rust-src` (`build/dist/rust-src-*.tar.gz`) failed vendoring:
+  library/Cargo.toml patches libc to `../../libc`, ours; the component now carries it as
+  `lib/rustlib/src/libc`, where that path points from `lib/rustlib/src/rust/library`
+  (bootstrap's dist.rs). install.sh puts the sources into the tree and
+  `rust-src-T.tgz` (9.7 MB); rust-analyzer and the proc-macro server go into
+  `rust-tools-T.tgz`.
+- **Tried on the X1** (9space, a cargo project with a derive macro of its own):
+  `rust-analyzer analysis-stats .` 12 s (std, core, alloc: 1.37 million lines, every type
+  inferred); over LSP hover, definition, a hover into std (HashMap::get), the derive's
+  method (`Point::hello`, its type), diagnostics, flycheck (`cargo check`).
+  `tests/tools.sh` 26/26: the archives unpacked in the guest, `rust-analyzer analysis-stats`
+  on a crate whose type comes from its own derive (`ra-typed`: no expression without a type).
+- **build-toolchains**: steps `rust-src` and `ra-amd64`, the proc-macro server in `rustc-amd64`;
+  386 and arm64 not tried.
+- **Trap**: the stage-2 build for one host removes the other targets' std from the stage-1
+  sysroot (`build/host/stage1/lib/rustlib`: 386, arm64, riscv64 gone); `./x build --stage 1
+  library --target` with every target brings them back (2026-12-11 entry above).

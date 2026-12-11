@@ -1,9 +1,11 @@
 #!/bin/bash
 # The Rust toolchain for an installed 9front system, an optional install: the tree
 # out/$objtype/$objtype/rust that goes to /$objtype/rust (as toolchain/gcc's (GCC_DIR in
-# paths.env) out/$objtype/$objtype/gnu goes to /$objtype/gnu), and two archives of it:
+# paths.env) out/$objtype/$objtype/gnu goes to /$objtype/gnu), and three archives of it:
 #   out/$objtype/rust-T.tgz        rustc, cargo, std (bin/rustc, bin/cargo, lib, README)
-#   out/$objtype/rust-tools-T.tgz  rustdoc, rustfmt, cargo-fmt, clippy-driver, cargo-clippy
+#   out/$objtype/rust-tools-T.tgz  rustdoc, rustfmt, cargo-fmt, clippy-driver, cargo-clippy,
+#                                  rust-analyzer and its proc-macro server (libexec)
+#   out/$objtype/rust-src-T.tgz    std's sources (lib/rustlib/src), for rust-analyzer
 # Paths in them from /, so on 9front:  cd /; tar xzf rust-T.tgz  (9front's tar).
 # The tree's sys/src/build/host/guest/stage-dist.sh puts the tree on the install CD only if
 # asked (RUST_OUT=$RUST_DIR/out/$objtype).
@@ -11,6 +13,11 @@
 #   bin/cargo               scripts/build-cargo.sh's
 #   bin/rustdoc, rustfmt, cargo-fmt, clippy-driver, cargo-clippy   if built (x build
 #                           --stage 2 --host T --target T src/tools/...; NOTES.md Part 13)
+#   bin/rust-analyzer       if built (scripts/build-rust-analyzer.sh)
+#   libexec/rust-analyzer-proc-macro-srv   if built (x build --stage 2 --host T --target T
+#                           rust-analyzer-proc-macro-srv); rust-analyzer looks for it there
+#   lib/rustlib/src         std's sources, if built (x dist rust-src): rust/library, and
+#                           src/libc, the port's libc crate that library/Cargo.toml names
 #   lib/rustlib/T/lib       std and its crates for T (rlib and rmeta)
 #   README                  how to use it
 # All stripped. rustc finds its sysroot from its own path (/$objtype/rust); it links with
@@ -56,6 +63,26 @@ for t in rustdoc:rustdoc-tool-binary rustfmt cargo-fmt clippy-driver cargo-clipp
 		echo "install.sh: no ${t%%:*} ($f not built)" >&2
 	fi
 done
+ra=$TOP/tests/out/ra-port/$T/release/rust-analyzer
+if [ -x "$ra" ]; then
+	"$STRIP" -o "$D/bin/rust-analyzer" "$ra"
+else
+	echo "install.sh: no rust-analyzer ($ra not built: objtype=$A scripts/build-rust-analyzer.sh)" >&2
+fi
+f=$TOOLS/rust-analyzer-proc-macro-srv
+if [ -x "$f" ]; then
+	mkdir -p "$D/libexec"
+	"$STRIP" -o "$D/libexec/rust-analyzer-proc-macro-srv" "$f"
+else
+	echo "install.sh: no rust-analyzer-proc-macro-srv ($f not built)" >&2
+fi
+# std's sources, as rustup's rust-src has them (the component, target-independent)
+src=$(ls -t "$R"/dist/rust-src-*.tar.gz 2>/dev/null | sed 1q)
+if [ -n "$src" ]; then
+	tar -xzf "$src" -C "$D" --strip-components=2 --wildcards '*/rust-src/lib'
+else
+	echo "install.sh: no std sources (no $R/dist/rust-src-*.tar.gz: ./x dist rust-src)" >&2
+fi
 # rlibs and rmeta: bootstrap builds std with -Zembed-metadata=no, its metadata only in
 # the .rmeta beside each rlib. Only std's, as its stamp lists them: after a build of the
 # tools for the host T the sysroot also has the compiler's crates (rustc_private)
@@ -78,8 +105,10 @@ as the linker (the target's default linker is gcc's g++ driver):
 	cargo run --config 'target.@target@.linker="clang++"'
 
 bin/	rustc, cargo, and the tools that were built (rustdoc, rustfmt,
-	cargo-fmt, clippy-driver, cargo-clippy)
+	cargo-fmt, clippy-driver, cargo-clippy, rust-analyzer)
+libexec/	rust-analyzer-proc-macro-srv, rust-analyzer's proc-macro server
 lib/rustlib/@target@/lib	std and its crates
+lib/rustlib/src	std's sources (rust-analyzer reads them)
 
 rustc finds this tree from its own path (/@objtype@/rust). Programs link
 with 9space's gcc (github.com/9space-os/gcc) against /@objtype@/lib.gcc (libp9.a, APE) and
@@ -88,10 +117,14 @@ crates.io over https: it needs the CA roots in /sys/lib/tls/ca.pem
 (9front ships none). Proc macros run as programs (no dylibs on Plan 9).
 EOF
 # the archives: ustar, owner sys (9front's tar takes the names), every directory listed
-tools=" rustdoc rustfmt cargo-fmt clippy-driver cargo-clippy "
-base=() extra=("$A" "$A/rust" "$A/rust/bin")
+tools=" rustdoc rustfmt cargo-fmt clippy-driver cargo-clippy rust-analyzer "
+base=() extra=("$A" "$A/rust" "$A/rust/bin") srcs=("$A" "$A/rust" "$A/rust/lib" "$A/rust/lib/rustlib")
 while read -r f; do
 	t=${f#$A/rust/bin/}
+	case $f in
+	$A/rust/libexec|$A/rust/libexec/*)	extra+=("$f"); continue ;;
+	$A/rust/lib/rustlib/src|$A/rust/lib/rustlib/src/*)	srcs+=("$f"); continue ;;
+	esac
 	if [ "$t" != "$f" ] && [[ $tools == *" $t "* ]]; then extra+=("$f"); else base+=("$f"); fi
 done < <(cd "$OUT" && { echo "$A"; find "$A/rust" | sort; })
 tarit() {
@@ -100,6 +133,8 @@ tarit() {
 }
 tarit "$OUT/rust-$T.tgz" "${base[@]}"
 [ ${#extra[@]} = 3 ] || tarit "$OUT/rust-tools-$T.tgz" "${extra[@]}"
+rm -f "$OUT/rust-src-$T.tgz"
+[ ${#srcs[@]} = 4 ] || tarit "$OUT/rust-src-$T.tgz" "${srcs[@]}"
 du -sh "$D"
 ls -l "$D/bin" | awk 'NR > 1 {print $5, $9}'
 ls -l "$OUT"/rust-*"$T".tgz | awk '{print $5, $9}'

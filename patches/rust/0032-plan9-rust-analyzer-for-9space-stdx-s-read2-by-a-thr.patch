@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Fri, 11 Dec 2026 22:38:59 +0100
+Subject: [PATCH] plan9: rust-analyzer for 9space: stdx's read2 by a thread per
+ pipe (as cargo-util's on plan9), the proc-macro server static as rustfmt (no
+ rustc_driver dylib; the macro is a program, run where it is), rust-src
+ carries the port's libc (lib/rustlib/src/libc, where library/Cargo.toml's
+ '../../libc' points)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ library/Cargo.toml                            |  2 +-
+ src/bootstrap/src/core/build_steps/dist.rs    | 13 ++++
+ .../crates/proc-macro-api/src/lib.rs          |  2 +
+ .../crates/proc-macro-srv-cli/src/lib.rs      |  2 +
+ .../crates/proc-macro-srv-cli/src/main.rs     |  2 +
+ .../crates/proc-macro-srv/src/dylib.rs        |  3 +-
+ .../crates/proc-macro-srv/src/lib.rs          |  2 +
+ .../rust-analyzer/crates/stdx/src/process.rs  | 68 +++++++++++++++++++
+ 8 files changed, 92 insertions(+), 2 deletions(-)
+
+diff --git a/library/Cargo.toml b/library/Cargo.toml
+index 228bacfbf45b9f6fffdaadc828b5be4844df1ffc..7a87df7fe1b5eb4ea938114ce9504d3e2c6fcca5 100644
+--- a/library/Cargo.toml
++++ b/library/Cargo.toml
+@@ -89,5 +89,5 @@ rustc-std-workspace-std = { path = 'rustc-std-workspace-std' }
+ # See comments in `library/windows-sys/Cargo.toml` for why this is patched
+ windows-sys = { path = 'windows-sys' }
+ 
+-# 9front port: the libc crate with Plan 9's own libc (../9front-rust/libc, branch plan9)
++# 9front port: the libc crate with Plan 9's own libc (toolchain/rust/libc, branch plan9)
+ libc = { path = '../../libc' }
+diff --git a/src/bootstrap/src/core/build_steps/dist.rs b/src/bootstrap/src/core/build_steps/dist.rs
+index b3a6817b5d467163c2efc6160767b2f1988507bf..9d01cb3f277a081b8d7220c88b4591a88084fabd 100644
+--- a/src/bootstrap/src/core/build_steps/dist.rs
++++ b/src/bootstrap/src/core/build_steps/dist.rs
+@@ -1238,6 +1238,19 @@ impl CommandLineStep for Src {
+             &dst_src,
+         );
+ 
++        // 9front port: library/Cargo.toml patches libc to the port's crate, '../../libc'
++        // (beside this repository); in the component that is lib/rustlib/src/libc, so the
++        // library workspace resolves there too (cargo vendor below, rust-analyzer's sysroot)
++        if builder.src.join("../libc/Cargo.toml").exists() {
++            copy_src_dirs(
++                builder,
++                &builder.src.join(".."),
++                &["libc"],
++                &["libc/target"],
++                &tarball.image_dir().join("lib/rustlib/src"),
++            );
++        }
++
+         // Vendor all Cargo dependencies
+         let vendor = builder.ensure(Vendor {
+             sync_args: vec![],
+diff --git a/src/tools/rust-analyzer/crates/proc-macro-api/src/lib.rs b/src/tools/rust-analyzer/crates/proc-macro-api/src/lib.rs
+index 4b5e25e48801cf4ec70741358a22e0c875fdf26a..e825006e880040fc02d7cabf8bf2b72209690dd3 100644
+--- a/src/tools/rust-analyzer/crates/proc-macro-api/src/lib.rs
++++ b/src/tools/rust-analyzer/crates/proc-macro-api/src/lib.rs
+@@ -13,6 +13,8 @@
+ #![allow(internal_features, unused_features)]
+ 
+ #[cfg(feature = "in-rust-tree")]
++// plan9: no rustc_driver dylib to link; the compiler's crates come in as rlibs
++#[cfg(not(target_os = "plan9"))]
+ extern crate rustc_driver as _;
+ 
+ pub mod bidirectional_protocol;
+diff --git a/src/tools/rust-analyzer/crates/proc-macro-srv-cli/src/lib.rs b/src/tools/rust-analyzer/crates/proc-macro-srv-cli/src/lib.rs
+index c330928fbc9c3c7af3aa0f2df99e64a6815c01ef..d75343e2a75cd99623bb66867d8103446b0419bb 100644
+--- a/src/tools/rust-analyzer/crates/proc-macro-srv-cli/src/lib.rs
++++ b/src/tools/rust-analyzer/crates/proc-macro-srv-cli/src/lib.rs
+@@ -5,6 +5,8 @@
+ #![cfg(feature = "in-rust-tree")]
+ #![feature(rustc_private)]
+ 
++// plan9: no rustc_driver dylib to link; the compiler's crates come in as rlibs
++#[cfg(not(target_os = "plan9"))]
+ extern crate rustc_driver as _;
+ 
+ pub mod main_loop;
+diff --git a/src/tools/rust-analyzer/crates/proc-macro-srv-cli/src/main.rs b/src/tools/rust-analyzer/crates/proc-macro-srv-cli/src/main.rs
+index 926633df628dfbfceb45a89c7c7e79c8a37a2560..45117f8f50db37a2eb1f53438596abf6f3f95435 100644
+--- a/src/tools/rust-analyzer/crates/proc-macro-srv-cli/src/main.rs
++++ b/src/tools/rust-analyzer/crates/proc-macro-srv-cli/src/main.rs
+@@ -5,6 +5,8 @@
+ #![allow(clippy::print_stdout, clippy::print_stderr)]
+ 
+ #[cfg(feature = "in-rust-tree")]
++// plan9: no rustc_driver dylib to link; the compiler's crates come in as rlibs
++#[cfg(not(target_os = "plan9"))]
+ extern crate rustc_driver as _;
+ 
+ mod version;
+diff --git a/src/tools/rust-analyzer/crates/proc-macro-srv/src/dylib.rs b/src/tools/rust-analyzer/crates/proc-macro-srv/src/dylib.rs
+index 718eb47228eb8ee36820502234c05632685f26b6..8c3dc6fd36ff0db8a6ef7dd38aa0707a505e7d88 100644
+--- a/src/tools/rust-analyzer/crates/proc-macro-srv/src/dylib.rs
++++ b/src/tools/rust-analyzer/crates/proc-macro-srv/src/dylib.rs
+@@ -106,7 +106,8 @@ fn ensure_file_with_lock_free_access(path: Utf8PathBuf) -> NamedTempFile {
+     .unwrap_or_else(|_err| NamedTempFile::from_path(path.into_std_path_buf()))
+ }
+ 
+-#[cfg(unix)]
++// plan9: the proc macro is a program (no dylibs), run where it is, as on unix
++#[cfg(any(unix, target_os = "plan9"))]
+ fn ensure_file_with_lock_free_access(path: Utf8PathBuf) -> NamedTempFile {
+     NamedTempFile::from_path(path.into_std_path_buf())
+ }
+diff --git a/src/tools/rust-analyzer/crates/proc-macro-srv/src/lib.rs b/src/tools/rust-analyzer/crates/proc-macro-srv/src/lib.rs
+index e38d2ac11bce836fd62a455da38be2244cee15b6..e690e05b74d8012fb1558789356f2ded94581c89 100644
+--- a/src/tools/rust-analyzer/crates/proc-macro-srv/src/lib.rs
++++ b/src/tools/rust-analyzer/crates/proc-macro-srv/src/lib.rs
+@@ -16,6 +16,8 @@
+ #![cfg_attr(test, expect(unreachable_pub))]
+ 
+ extern crate rustc_codegen_ssa;
++// plan9: no rustc_driver dylib to link; the compiler's crates come in as rlibs
++#[cfg(not(target_os = "plan9"))]
+ extern crate rustc_driver as _;
+ extern crate rustc_interface;
+ extern crate rustc_lexer;
+diff --git a/src/tools/rust-analyzer/crates/stdx/src/process.rs b/src/tools/rust-analyzer/crates/stdx/src/process.rs
+index 7c4ae978b04a046580a6c0c115d451ba56e81713..dcadc04170786dbfe6e30666030aa7a0bab0b9af 100644
+--- a/src/tools/rust-analyzer/crates/stdx/src/process.rs
++++ b/src/tools/rust-analyzer/crates/stdx/src/process.rs
+@@ -151,6 +151,74 @@ mod imp {
+     }
+ }
+ 
++// 9front (Plan 9): no poll or O_NONBLOCK on pipes; a thread reads each pipe and sends what
++// it reads to this one (the same as cargo-util's read2 on plan9)
++#[cfg(target_os = "plan9")]
++mod imp {
++    use std::io::{self, Read};
++    use std::process::{ChildStderr, ChildStdout};
++    use std::sync::mpsc;
++    use std::thread;
++
++    pub(crate) fn read2(
++        out_pipe: ChildStdout,
++        err_pipe: ChildStderr,
++        data: &mut dyn FnMut(bool, &mut Vec<u8>, bool),
++    ) -> io::Result<()> {
++        let (tx, rx) = mpsc::channel::<(bool, io::Result<Vec<u8>>)>();
++        fn reader<R: Read + Send + 'static>(
++            mut r: R,
++            is_out: bool,
++            tx: mpsc::Sender<(bool, io::Result<Vec<u8>>)>,
++        ) -> thread::JoinHandle<()> {
++            thread::spawn(move || {
++                let mut buf = vec![0u8; 8192];
++                loop {
++                    match r.read(&mut buf) {
++                        Ok(n) => {
++                            let done = n == 0;
++                            if tx.send((is_out, Ok(buf[..n].to_vec()))).is_err() || done {
++                                break;
++                            }
++                        }
++                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
++                        Err(e) => {
++                            let _ = tx.send((is_out, Err(e)));
++                            break;
++                        }
++                    }
++                }
++            })
++        }
++        let a = reader(out_pipe, true, tx.clone());
++        let b = reader(err_pipe, false, tx);
++        let (mut out, mut err) = (Vec::new(), Vec::new());
++        let mut open = 2;
++        let mut result = Ok(());
++        while open > 0 {
++            let Ok((is_out, chunk)) = rx.recv() else { break };
++            let dst = if is_out { &mut out } else { &mut err };
++            match chunk {
++                Ok(c) if c.is_empty() => {
++                    open -= 1;
++                    data(is_out, dst, true);
++                }
++                Ok(c) => {
++                    dst.extend_from_slice(&c);
++                    data(is_out, dst, false);
++                }
++                Err(e) => {
++                    open -= 1;
++                    result = Err(e);
++                }
++            }
++        }
++        let _ = a.join();
++        let _ = b.join();
++        result
++    }
++}
++
+ #[cfg(windows)]
+ mod imp {
+     use std::{

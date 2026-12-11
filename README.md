@@ -98,12 +98,15 @@ the processor without a GPU, also without wgpu) uses that copy; its `sys/src/bui
 ## Install on 9front
 
 `scripts/install.sh` (`objtype=386`, `objtype=arm64`) makes the toolchain for an installed 9front
-system, an optional install, as two archives with paths from `/`:
+system, an optional install, as archives with paths from `/`:
 
 - `out/$objtype/rust-T.tgz`: rustc, cargo, std (T: `x86_64-unknown-plan9`,
   `i686-unknown-plan9`), about 115 MB;
 - `out/$objtype/rust-tools-T.tgz`: rustdoc, rustfmt, cargo-fmt, clippy-driver,
-  cargo-clippy, about 140 MB.
+  cargo-clippy, about 140 MB; on amd64 also rust-analyzer
+  (`scripts/build-rust-analyzer.sh`) and its proc-macro server (`libexec/`), 170 MB;
+- `out/$objtype/rust-src-T.tgz` (amd64): std's sources (`./x dist rust-src`), which
+  rust-analyzer reads, 10 MB.
 
 On 9front, with 9space's gcc (`/$objtype/gnu`, from `GCC_DIR`) installed (rustc links with
 its gcc):
@@ -113,7 +116,8 @@ its gcc):
     cargo new hello && cd hello && cargo run
 
 cargo needs the CA roots in `/sys/lib/tls/ca.pem` for crates.io. `tests/tools.sh` unpacks
-the archives in the guest and uses rustc, cargo, rustdoc, rustfmt and clippy there. To put
+the archives in the guest and uses rustc, cargo, rustdoc, rustfmt and clippy there, and
+rust-analyzer where it is built (`analysis-stats` on a crate with a derive macro). To put
 the unpacked tree on the install CD instead: `RUST_OUT=$RUST_DIR/out/amd64` for
 the tree's `sys/src/build/host/guest/mkiso.sh`.
 

@@ -5,6 +5,9 @@
 # rustdoc, rustfmt and clippy on a new crate. cargo build and run; cargo fmt (--check fails
 # on badly formatted code, passes after cargo fmt); cargo clippy (a lint it must report);
 # cargo doc (the HTML); cargo test with a doc test (rustdoc compiles and runs it on 9front).
+# Where the tools archive has rust-analyzer (amd64): with rust-src-T.tgz, its analysis-stats
+# on a crate whose type comes from a derive macro of its own (std read from the sources,
+# the macro expanded by libexec/rust-analyzer-proc-macro-srv: no expression without a type).
 # Prints "name ok" or "name FAIL ...". Log: logs/tools-guest[.386|.arm64].log.
 # env: as tests/rustc.sh (GCC9OUT, PLAN9, MEM); OUT: install.sh's output (out/$objtype).
 # objtype=386: i686-unknown-plan9 in a 9pc guest; objtype=arm64: aarch64-unknown-plan9.
@@ -32,6 +35,12 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/arch" "$T/empty"
 ln "$OUT/rust-$TG.tgz" "$OUT/rust-tools-$TG.tgz" "$T/arch/" 2>/dev/null ||
 	cp "$OUT/rust-$TG.tgz" "$OUT/rust-tools-$TG.tgz" "$T/arch/"
+RA=0
+if tar tzf "$OUT/rust-tools-$TG.tgz" | grep -q '/bin/rust-analyzer$'; then
+	RA=1
+	[ -s "$OUT/rust-src-$TG.tgz" ] || { echo "$0: rust-analyzer without $OUT/rust-src-$TG.tgz: ./x dist rust-src, scripts/install.sh" >&2; exit 1; }
+	ln "$OUT/rust-src-$TG.tgz" "$T/arch/" 2>/dev/null || cp "$OUT/rust-src-$TG.tgz" "$T/arch/"
+fi
 cat > "$T/t.rc" <<EOF
 #!/bin/rc
 fn t { if(~ \$status '') echo \$1 ok; if not echo \$1 FAIL \$status }
@@ -100,6 +109,59 @@ t test
 tg test-unit 'test tests::adds ... ok' /tmp/test.log
 tg test-doc 'src/lib.rs - add .line 3. ... ok' /tmp/test.log
 EOF
+[ $RA = 1 ] && cat >> "$T/t.rc" <<EOF
+cd /tmp/root
+tar xzf /n/arch/rust-src-$TG.tgz
+t untar-src
+rust-analyzer --version >[2=1] | sed 1q
+t version-rust-analyzer
+mkdir -p /tmp/rapm/src /tmp/rapm/mymac/src
+cd /tmp/rapm
+cat > Cargo.toml <<'EOR'
+[package]
+name = "rapm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mymac = { path = "mymac" }
+EOR
+cat > mymac/Cargo.toml <<'EOR'
+[package]
+name = "mymac"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+proc-macro = true
+EOR
+cat > mymac/src/lib.rs <<'EOR'
+use proc_macro::TokenStream;
+
+#[proc_macro_derive(Hello)]
+pub fn hello(input: TokenStream) -> TokenStream {
+    let s = input.to_string();
+    let name = s.split_whitespace().skip_while(|w| *w != "struct").nth(1).unwrap_or("X");
+    let name = name.trim_end_matches(|c: char| !c.is_alphanumeric());
+    format!("impl {name} {{ pub fn hello() -> std::collections::HashMap<&'static str, u8> {{ Default::default() }} }}").parse().unwrap()
+}
+EOR
+cat > src/main.rs <<'EOR'
+use mymac::Hello;
+
+#[derive(Hello)]
+struct Point;
+
+fn main() {
+    let m = Point::hello();
+    println!("{:?}", m.get("a").copied());
+}
+EOR
+rust-analyzer analysis-stats . > /tmp/ra.log >[2=1]
+t ra-stats
+tg ra-std 'Dependencies:' /tmp/ra.log
+tg ra-typed 'exprs: [0-9_]*, ..ty: 0 .0%., .ty: 0 .0%.' /tmp/ra.log
+EOF
 args=(-D "/n/arch=$T/arch" -d "/$A/rust=$T/empty" -D "/$A/gnu=$GCC9OUT/$A/$A/gnu"
 	-D "/$A/include=$PLAN9/$A/include" -D "/$A/lib.gcc=$PLAN9/$A/lib.gcc"
 	-x "/$A/plan9.ld=$PLAN9/$A/plan9.ld" -D "/sys/include=$PLAN9/sys/include")
@@ -108,6 +170,7 @@ MEM=${MEM:-3072} CMDWAIT=${CMDWAIT:-1800} GUEST_TIMEOUT=${GUEST_TIMEOUT:-3000} "
 tests="untar-base untar-tools version-rustc version-cargo version-rustdoc version-rustfmt version-cargo-fmt version-clippy-driver
 	version-cargo-clippy build run fmt-check-unformatted fmt fmt-check-formatted fmt-result clippy
 	clippy-lint doc test test-unit test-doc"
+[ $RA = 1 ] && tests="$tests untar-src version-rust-analyzer ra-stats ra-std ra-typed"
 tests=$(echo $tests)
 grep -E "^(${tests// /|}) (ok|FAIL)" "$TOP/logs/tools-guest$L.log" || { tail -30 "$TOP/logs/tools-guest$L.log"; exit 1; }
 [ "$(grep -cE "^(${tests// /|}) ok" "$TOP/logs/tools-guest$L.log")" = "$(echo $tests | wc -w)" ]
