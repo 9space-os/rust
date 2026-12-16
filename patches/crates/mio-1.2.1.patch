@@ -35,17 +35,26 @@ diff -ruN a/src/net/tcp/listener.rs b/src/net/tcp/listener.rs
  use crate::sys::tcp::{bind, listen, new_for_addr};
  use crate::{event, sys, Interest, Registry, Token};
  
-@@ -63,10 +63,16 @@
-     /// 2. Set the `SO_REUSEADDR` option on the socket on Unix.
-     /// 3. Bind the socket to the specified address.
-     /// 4. Calls `listen` on the socket to prepare it to receive new connections.
--    #[cfg(not(all(target_os = "wasi", target_env = "p1")))]
+@@ -54,6 +54,14 @@
+ }
+ 
+ impl TcpListener {
++    /// Binds a new TCP listener to the specified address (Plan 9: announces it
++    /// through std and makes it non-blocking; the other targets' `bind` below).
 +    #[cfg(target_os = "plan9")]
 +    pub fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
 +        // 9front: announce (std), then non-blocking: accepts in std's pump
 +        crate::sys::tcp::bind_plan9(addr).map(TcpListener::from_std)
 +    }
 +
+     /// Convenience method to bind a new TCP listener to the specified address
+     /// to receive new connections.
+     ///
+@@ -63,10 +71,10 @@
+     /// 2. Set the `SO_REUSEADDR` option on the socket on Unix.
+     /// 3. Bind the socket to the specified address.
+     /// 4. Calls `listen` on the socket to prepare it to receive new connections.
+-    #[cfg(not(all(target_os = "wasi", target_env = "p1")))]
 +    #[cfg(not(any(all(target_os = "wasi", target_env = "p1"), target_os = "plan9")))]
      pub fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
          let socket = new_for_addr(addr)?;
@@ -54,7 +63,7 @@ diff -ruN a/src/net/tcp/listener.rs b/src/net/tcp/listener.rs
          let listener = unsafe { TcpListener::from_raw_fd(socket) };
          #[cfg(windows)]
          let listener = unsafe { TcpListener::from_raw_socket(socket as _) };
-@@ -183,21 +189,21 @@
+@@ -183,21 +191,21 @@
      }
  }
  
@@ -79,7 +88,7 @@ diff -ruN a/src/net/tcp/listener.rs b/src/net/tcp/listener.rs
  impl FromRawFd for TcpListener {
      /// Converts a `RawFd` to a `TcpListener`.
      ///
-@@ -210,21 +216,21 @@
+@@ -210,21 +218,21 @@
      }
  }
  
@@ -104,7 +113,7 @@ diff -ruN a/src/net/tcp/listener.rs b/src/net/tcp/listener.rs
  impl From<OwnedFd> for TcpListener {
      /// Converts a `RawFd` to a `TcpListener`.
      ///
-@@ -297,7 +303,7 @@
+@@ -297,7 +305,7 @@
          // mio::net::TcpListener which ensures that we actually pass in a valid file
          // descriptor/socket
          unsafe {
@@ -134,17 +143,26 @@ diff -ruN a/src/net/tcp/stream.rs b/src/net/tcp/stream.rs
  use crate::sys::tcp::{connect, new_for_addr};
  use crate::{event, Interest, Registry, Token};
  
-@@ -87,10 +87,16 @@
-     /// entries in the routing cache.
-     ///
-     /// [write interest]: Interest::WRITABLE
--    #[cfg(not(all(target_os = "wasi", target_env = "p1")))]
+@@ -54,6 +54,14 @@
+ }
+ 
+ impl TcpStream {
++    /// Opens a TCP connection to a remote host, non-blocking (Plan 9: std dials
++    /// in the background; the other targets' `connect` below).
 +    #[cfg(target_os = "plan9")]
 +    pub fn connect(addr: SocketAddr) -> io::Result<TcpStream> {
 +        // 9front: no socket before its connect; std connects in the background
 +        crate::sys::tcp::connect_plan9(addr).map(TcpStream::from_std)
 +    }
 +
+     /// Create a new TCP stream and issue a non-blocking connect to the
+     /// specified address.
+     ///
+@@ -87,10 +95,10 @@
+     /// entries in the routing cache.
+     ///
+     /// [write interest]: Interest::WRITABLE
+-    #[cfg(not(all(target_os = "wasi", target_env = "p1")))]
 +    #[cfg(not(any(all(target_os = "wasi", target_env = "p1"), target_os = "plan9")))]
      pub fn connect(addr: SocketAddr) -> io::Result<TcpStream> {
          let socket = new_for_addr(addr)?;
@@ -153,7 +171,7 @@ diff -ruN a/src/net/tcp/stream.rs b/src/net/tcp/stream.rs
          let stream = unsafe { TcpStream::from_raw_fd(socket) };
          #[cfg(windows)]
          let stream = unsafe { TcpStream::from_raw_socket(socket as _) };
-@@ -354,21 +360,21 @@
+@@ -354,21 +362,21 @@
      }
  }
  
@@ -178,7 +196,7 @@ diff -ruN a/src/net/tcp/stream.rs b/src/net/tcp/stream.rs
  impl FromRawFd for TcpStream {
      /// Converts a `RawFd` to a `TcpStream`.
      ///
-@@ -381,21 +387,21 @@
+@@ -381,21 +389,21 @@
      }
  }
  
@@ -203,7 +221,7 @@ diff -ruN a/src/net/tcp/stream.rs b/src/net/tcp/stream.rs
  impl From<OwnedFd> for TcpStream {
      /// Converts a `RawFd` to a `TcpStream`.
      ///
-@@ -468,7 +474,7 @@
+@@ -468,7 +476,7 @@
          // mio::net::TcpStream which ensures that we actually pass in a valid file
          // descriptor/socket
          unsafe {
