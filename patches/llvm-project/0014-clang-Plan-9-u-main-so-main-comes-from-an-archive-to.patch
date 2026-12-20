@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sun, 20 Dec 2026 16:30:51 +0100
+Subject: [PATCH] clang, Plan 9: -u main, so main comes from an archive too (as
+ a crt1.o's reference takes it elsewhere; the only reference, __wrap_main's,
+ comes from compiler-rt after every archive: OCaml's ocamlrun has main in
+ libcamlrun.a); as 9space's gcc; Driver/plan9.c
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ clang/lib/Driver/ToolChains/Plan9.cpp | 8 ++++++++
+ clang/test/Driver/plan9.c             | 4 ++--
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/clang/lib/Driver/ToolChains/Plan9.cpp b/clang/lib/Driver/ToolChains/Plan9.cpp
+index f59335f10af929423409a89da97cfd85d7441e48..3ab56f138d2f5aaea9ea820b671de1eccfb37c58 100644
+--- a/clang/lib/Driver/ToolChains/Plan9.cpp
++++ b/clang/lib/Driver/ToolChains/Plan9.cpp
+@@ -168,6 +168,14 @@ void tools::plan9::Linker::ConstructJob(Compilation &C, const JobAction &JA,
+     // constructors first.
+     if (!NoDefaultLibs)
+       CmdArgs.push_back("--wrap=main");
++    // main from an archive too, as a crt1.o's reference takes it
++    // elsewhere: the only reference to it, __wrap_main's, comes from
++    // compiler-rt after every archive (OCaml's ocamlrun has main in
++    // libcamlrun.a).  As 9space's gcc.
++    if (!NoStartFiles) {
++      CmdArgs.push_back("-u");
++      CmdArgs.push_back("main");
++    }
+   }
+ 
+   if (Output.isFilename()) {
+diff --git a/clang/test/Driver/plan9.c b/clang/test/Driver/plan9.c
+index 1aeed339e7adca6a2e62a30406d8e37c85eb684a..240f0253e47a5726a4bdc8b8b35106c3f422504b 100644
+--- a/clang/test/Driver/plan9.c
++++ b/clang/test/Driver/plan9.c
+@@ -16,8 +16,8 @@
+ // COMMON-SAME: "--eh-frame-hdr"
+ // AMD64-NOT: "--no-relax"
+ // RISCV64-SAME: "--no-relax"
+-// AMD64-SAME: "-T" "{{.*}}/amd64/plan9.ld" "--wrap=main"
+-// RISCV64-SAME: "-T" "{{.*}}/riscv64/plan9.ld" "--wrap=main"
++// AMD64-SAME: "-T" "{{.*}}/amd64/plan9.ld" "--wrap=main" "-u" "main"
++// RISCV64-SAME: "-T" "{{.*}}/riscv64/plan9.ld" "--wrap=main" "-u" "main"
+ // COMMON-SAME: "--start-group" "{{.*}}libclang_rt.builtins.a" "-lunwind"
+ // COMMON-SAME: "-lap"
+ 
