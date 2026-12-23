@@ -8,9 +8,10 @@
 # Where the tools archive has rust-analyzer (amd64): with rust-src-T.tgz, its analysis-stats
 # on a crate whose type comes from a derive macro of its own (std read from the sources,
 # the macro expanded by libexec/rust-analyzer-proc-macro-srv: no expression without a type).
-# Prints "name ok" or "name FAIL ...". Log: logs/tools-guest[.386|.arm64].log.
+# Prints "name ok" or "name FAIL ...". Log: logs/tools-guest[.386|.arm64|.riscv64].log.
 # env: as tests/rustc.sh (GCC9OUT, PLAN9, MEM); OUT: install.sh's output (out/$objtype).
-# objtype=386: i686-unknown-plan9 in a 9pc guest; objtype=arm64: aarch64-unknown-plan9.
+# objtype=386: i686-unknown-plan9 in a 9pc guest; objtype=arm64: aarch64-unknown-plan9;
+# objtype=riscv64: riscv64gc-unknown-plan9.
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 . "$TOP/scripts/9space-paths.sh"	# TREE, TREE_GCC, GCC_DIR, ... (the distribution's paths.env)
@@ -20,12 +21,13 @@ case ${objtype:=amd64} in
 amd64)	L= ;;
 386)	L=.386 ;;
 arm64)	L=.arm64 ;;
+riscv64)	L=.riscv64 ;;
 *)	echo "$0: objtype=$objtype: no target" >&2; exit 1 ;;
 esac
 export objtype
 A=$objtype
 OUT=${OUT:-$TOP/out/$A}
-case $A in amd64) TG=x86_64-unknown-plan9 ;; 386) TG=i686-unknown-plan9 ;; arm64) TG=aarch64-unknown-plan9 ;; esac
+case $A in amd64) TG=x86_64-unknown-plan9 ;; 386) TG=i686-unknown-plan9 ;; arm64) TG=aarch64-unknown-plan9 ;; riscv64) TG=riscv64gc-unknown-plan9 ;; esac
 for f in rust-$TG.tgz rust-tools-$TG.tgz; do
 	[ -s "$OUT/$f" ] || { echo "$0: no $OUT/$f: objtype=$A scripts/install.sh" >&2; exit 1; }
 done

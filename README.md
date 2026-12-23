@@ -1,7 +1,7 @@
 # 9front-rust
 
 Rust for 9front (Plan 9): the targets `x86_64-unknown-plan9`, `i686-unknown-plan9` and
-`aarch64-unknown-plan9` (arm64) and `riscv64gc-unknown-plan9` (cross only), with std on 9front's own
+`aarch64-unknown-plan9` (arm64) and `riscv64gc-unknown-plan9` (riscv64), cross and native, with std on 9front's own
 C library (as `libp9.a`, its names `__p9_*`), cross-compiled on Linux. C and C++ in crates
 are APE programs as any; APE is linked beside the native libc. Programs are linked by
 9space's gcc (`GCC_DIR` of 9space's `dist/paths.env`, `toolchain/gcc`) as cross gcc (its `build/`)
@@ -97,11 +97,11 @@ the processor without a GPU, also without wgpu) uses that copy; its `sys/src/bui
 
 ## Install on 9front
 
-`scripts/install.sh` (`objtype=386`, `objtype=arm64`) makes the toolchain for an installed 9front
+`scripts/install.sh` (`objtype=386`, `objtype=arm64`, `objtype=riscv64`) makes the toolchain for an installed 9front
 system, an optional install, as archives with paths from `/`:
 
 - `out/$objtype/rust-T.tgz`: rustc, cargo, std (T: `x86_64-unknown-plan9`,
-  `i686-unknown-plan9`), about 115 MB;
+  `i686-unknown-plan9`, `aarch64-unknown-plan9`, `riscv64gc-unknown-plan9`), about 115 MB;
 - `out/$objtype/rust-tools-T.tgz`: rustdoc, rustfmt, cargo-fmt, clippy-driver,
   cargo-clippy, about 140 MB; on amd64 also rust-analyzer
   (`scripts/build-rust-analyzer.sh`) and its proc-macro server (`libexec/`), 170 MB;

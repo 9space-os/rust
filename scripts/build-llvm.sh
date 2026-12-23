@@ -5,8 +5,10 @@
 # is a 9front program: scripts/llvm-config-plan9.sh makes one for Linux, at the end).
 # The threads are APE's, in libap: CMake's FindThreads is told so (its probes cannot link).
 # objtype=386: for 9front 386 (i686-unknown-plan9), out build/llvm-plan9.386; objtype=arm64:
-# arm64 (aarch64-unknown-plan9, the AArch64 backend), out build/llvm-plan9.arm64.
-# usage: [objtype=386|arm64] scripts/build-llvm.sh [ninja targets]
+# arm64 (aarch64-unknown-plan9, the AArch64 backend), out build/llvm-plan9.arm64;
+# objtype=riscv64: riscv64 (riscv64gc-unknown-plan9, the RISCV backend), out
+# build/llvm-plan9.riscv64.
+# usage: [objtype=386|arm64|riscv64] scripts/build-llvm.sh [ninja targets]
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 . "$TOP/scripts/9space-paths.sh"	# GCC_DIR (the distribution's paths.env)
@@ -16,6 +18,7 @@ case ${objtype:=amd64} in
 amd64)	B=$TOP/build/llvm-plan9 T=x86_64-unknown-plan9 L= BACKEND=X86 ;;
 386)	B=$TOP/build/llvm-plan9.386 T=i686-unknown-plan9 L=.386 BACKEND=X86 ;;
 arm64)	B=$TOP/build/llvm-plan9.arm64 T=aarch64-unknown-plan9 L=.arm64 BACKEND=AArch64 ;;
+riscv64)	B=$TOP/build/llvm-plan9.riscv64 T=riscv64-unknown-plan9 L=.riscv64 BACKEND=RISCV ;;	# LLVM's name of the triple
 *)	echo "build-llvm.sh: objtype=$objtype: no target" >&2; exit 1 ;;
 esac
 export objtype

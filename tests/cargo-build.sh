@@ -16,11 +16,12 @@ GCC9=${GCC9:-$GCC_DIR}
 GCC9OUT=${GCC9OUT:-$GCC9/out}
 GCC9BUILD=${GCC9BUILD:-$GCC9/build}
 # objtype=386: i686-unknown-plan9's rustc in a 9pc guest (logs/cargo-build-guest.386.log);
-# arm64 likewise (logs/cargo-build-guest.arm64.log)
+# arm64 and riscv64 likewise (logs/cargo-build-guest.arm64.log, .riscv64.log)
 case ${objtype:=amd64} in
 amd64)	TG=x86_64-unknown-plan9 XT=x86_64-pc-plan9 L= ;;
 386)	TG=i686-unknown-plan9 XT=i686-pc-plan9 L=.386 ;;
 arm64)	TG=aarch64-unknown-plan9 XT=aarch64-pc-plan9 L=.arm64 ;;
+riscv64)	TG=riscv64gc-unknown-plan9 XT=riscv64-unknown-plan9 L=.riscv64 ;;
 *)	echo "$0: objtype=$objtype: no target" >&2; exit 1 ;;
 esac
 export objtype

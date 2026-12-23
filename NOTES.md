@@ -1008,3 +1008,22 @@ rust-analyzer on 9space, for acme through acme-lsp (dist/wiki/Developing.md), am
 - **Trap**: the stage-2 build for one host removes the other targets' std from the stage-1
   sysroot (`build/host/stage1/lib/rustlib`: 386, arm64, riscv64 gone); `./x build --stage 1
   library --target` with every target brings them back (2026-12-11 entry above).
+
+## rustc on riscv64 (2026-12-23)
+
+Native Rust for riscv64gc-unknown-plan9, as arm64's (Part 14): LLVM with the RISCV backend
+(`objtype=riscv64 scripts/build-llvm.sh`, build/llvm-plan9.riscv64; clang's native build had
+shown that LLVM runs there), rustc, rustdoc, rustfmt, clippy, cargo, `scripts/install.sh`'s
+archives. Two things were riscv64's own:
+- **cc** (rustc's Cargo.toml: `crates/cc-1.4.3`, the copy cargo has since Part 15): without
+  it the C and C++ of the compiler's crates (rustc_llvm's wrapper, psm, blake3) would be built
+  `-mabi=lp64`, soft float, and not link with lp64d.
+- **libatomic**: rustc_llvm's build.rs links it on every riscv but FreeBSD and OpenBSD, for
+  gccs that call it for sub-word atomics. 9space's gcc has them inline and no libatomic; nothing
+  in LLVM's archives or the wrapper names `__atomic_*`: plan9 is excepted too.
+- **Results** (QEMU virt, TCG, 4 processors, `PLAN9` = the tree's `main`): rustc.sh 3/3, run.sh
+  15/15, cargo.sh 5/5, cargo-build.sh 10/10 (21 min), tools.sh 21/21; run.sh amd64 15/15 with the
+  stage-1 compiler rebuilt. rust-analyzer not tried (as on 386 and arm64), nor the VisionFive 2.
+- The guest had ext4srv with a fix not yet in the tree's `main` (a directory that changes while
+  it is read lost entries): with the old one a build on an ext4 disk can miss files ("can't
+  find crate").

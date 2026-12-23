@@ -22,7 +22,7 @@
 #   README                  how to use it
 # All stripped. rustc finds its sysroot from its own path (/$objtype/rust); it links with
 # toolchain/gcc's gcc (/$objtype/gnu), which must be installed too.
-# usage: [objtype=386|arm64] scripts/install.sh [outdir]   (default out/$objtype)
+# usage: [objtype=386|arm64|riscv64] scripts/install.sh [outdir]   (default out/$objtype)
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 . "$TOP/scripts/9space-paths.sh"	# TREE, TREE_GCC, GCC_DIR, ... (the distribution's paths.env)
@@ -31,6 +31,7 @@ case ${objtype:=amd64} in
 amd64)	T=x86_64-unknown-plan9 X=x86_64-pc-plan9 ;;
 386)	T=i686-unknown-plan9 X=i686-pc-plan9 ;;
 arm64)	T=aarch64-unknown-plan9 X=aarch64-pc-plan9 ;;
+riscv64)	T=riscv64gc-unknown-plan9 X=riscv64-unknown-plan9 ;;
 *)	echo "install.sh: objtype=$objtype: no target" >&2; exit 1 ;;
 esac
 A=$objtype
