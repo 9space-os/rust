@@ -1,7 +1,7 @@
 diff -ruN a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -205,9 +205,19 @@
+@@ -205,9 +205,22 @@
          Ok((width, height))
      }
  
@@ -17,6 +17,9 @@ diff -ruN a/src/lib.rs b/src/lib.rs
 +            &device,
 +            vello::RendererOptions {
 +                pipeline_cache,
++                // 9space: only the antialiasing render_to_view asks for; the default
++                // compiles the fine stage for all three at each start without a cache
++                antialiasing_support: vello::AaSupport::area_only(),
 +                ..vello::RendererOptions::default()
 +            },
 +        )
@@ -24,7 +27,7 @@ diff -ruN a/src/lib.rs b/src/lib.rs
  
          Ok(Self {
              renderer,
-@@ -265,8 +275,19 @@
+@@ -265,8 +278,19 @@
  impl VelloRenderer {
      /// Create a renderer bound to an existing `wgpu` device and queue.
      pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Result<Self, Error> {
