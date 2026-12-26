@@ -13,65 +13,18 @@
 pub mod cursor;
 mod compress;
 pub mod draw;
+pub mod input;
+pub mod keys;
 pub mod sys;
 pub mod win;
 pub mod wsys;
 
 pub use win::{Role, Window};
 
+pub use input::Input;
 use std::io;
 use std::sync::{Arc, Mutex};
 use sys::{Fd, OREAD, ORDWR, OTRUNC, OWRITE};
-
-/// Plan 9's runes for keys that are not characters (keyboard.h)
-pub mod keys {
-    pub const KF: u32 = 0xF000;
-    pub const SPEC: u32 = 0xF800;
-    pub const HOME: u32 = KF | 0x0D;
-    pub const UP: u32 = KF | 0x0E;
-    pub const DOWN: u32 = SPEC;
-    pub const PGUP: u32 = KF | 0x0F;
-    pub const PRINT: u32 = KF | 0x10;
-    pub const LEFT: u32 = KF | 0x11;
-    pub const RIGHT: u32 = KF | 0x12;
-    pub const PGDOWN: u32 = KF | 0x13;
-    pub const INS: u32 = KF | 0x14;
-    pub const ALT: u32 = KF | 0x15;
-    pub const SHIFT: u32 = KF | 0x16;
-    pub const CTL: u32 = KF | 0x17;
-    pub const END: u32 = KF | 0x18;
-    pub const SCROLL: u32 = KF | 0x19;
-    pub const BREAK: u32 = SPEC | 0x61;
-    pub const CAPS: u32 = SPEC | 0x64;
-    pub const NUM: u32 = SPEC | 0x65;
-    pub const ALTGR: u32 = SPEC | 0x67;
-    pub const MOD4: u32 = SPEC | 0x68;
-    pub const BS: u32 = 0x08;
-    pub const DEL: u32 = 0x7f;
-    pub const ESC: u32 = 0x1b;
-    /// F1..F12: KF|1 ..
-    pub fn f(n: u32) -> u32 {
-        KF | n
-    }
-}
-
-/// what the readers read
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Input {
-    /// the pointer at x y on the screen, buttons 1 2 4 (8 16: the wheel); resized:
-    /// the window changed (look it up again)
-    Mouse { x: i32, y: i32, buttons: u32, resized: bool },
-    /// kbd(3)'s k and K: the keys down now (after one went down or up)
-    Keys(Vec<char>),
-    /// kbd(3)'s c: a character typed
-    Char(char),
-    /// a line of /dev/wctl: the window changed (place, current, hidden)
-    Wctl(String),
-    /// /dev/mouse ended: the window is gone
-    Closed,
-    /// the user asked to delete the window (wsys' close event: Window::ask_close)
-    CloseRequested,
-}
 
 /// The window's input: readers of /dev/mouse, /dev/kbd and /dev/wctl, each a
 /// thread, handing what they read to send; the mouse kept for warping. When

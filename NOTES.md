@@ -1027,3 +1027,13 @@ archives. Two things were riscv64's own:
 - The guest had ext4srv with a fix not yet in the tree's `main` (a directory that changes while
   it is read lost entries): with the old one a build on an ext4 disk can miss files ("can't
   find crate").
+
+## winit: a key and its character (2026-12-26)
+
+kbdfs(8) sends a key as k and its character as c, from another thread. winit waited
+30 ms for the c; one that came later, or after the key's K, was a second press (Tab went
+two widgets on, ^V pasted twice), seen under load only. `p9win::input::Order` puts them
+in order: what comes after a key that types waits for its character (at most 100 ms), and
+the late character of a key pressed already is dropped once. It uses only std, its tests
+run on the host: `rustc --edition 2021 --test plan9/p9win/tests/order.rs` (the tree's
+`tests/static` does). p9win's `keys` and `Input` are files of their own for that.
