@@ -1036,4 +1036,6 @@ two widgets on, ^V pasted twice), seen under load only. `p9win::input::Order` pu
 in order: what comes after a key that types waits for its character (at most 100 ms), and
 the late character of a key pressed already is dropped once. It uses only std, its tests
 run on the host: `rustc --edition 2021 --test plan9/p9win/tests/order.rs` (the tree's
-`tests/static` does). p9win's `keys` and `Input` are files of their own for that.
+`tests/static` does). p9win's `keys` and `Input` are files of their own for that. The
+repeats of a held Backspace, arrow, Enter or Tab, dropped until now against that same
+second press, reach the program (`repeat: true`; the tree's `tests/winit` holds keys).
