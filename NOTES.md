@@ -884,7 +884,7 @@ not in git) moved to 2.5.9 with `cargo update -p form_urlencoded --precise 1.2.3
 
 ## sqlite: a VFS of its own, with WAL (2026-12-09)
 
-libsqlite3-sys (0.36.0, the browser's, and 0.38.1, cargo's; the same `sqlite3/plan9.c` in
+libsqlite3-sys (0.41.0, the browser's since 2026-12-29 (0.36.0 before), and 0.38.1, cargo's; the same `sqlite3/plan9.c` in
 both patches) had "unix-dotfile" as the default VFS and SQLITE_OMIT_WAL: every transaction
 made, wrote and removed a journal file and a lock directory. Servo asks for WAL; on Plan 9
 it fell back to that journal, and a page's localStorage.setItem cost about 170 ms each on

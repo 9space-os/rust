@@ -53,7 +53,7 @@ dlib = { package = "dlib", path = "@TOP@/crates/dlib-0.5.3" }
 imsz = { package = "imsz", path = "@TOP@/crates/imsz-0.4.1" }
 inventory = { package = "inventory", path = "@TOP@/crates/inventory-0.3.25" }
 ipc-channel = { package = "ipc-channel", path = "@TOP@/crates/ipc-channel-0.23.1" }
-libsqlite3-sys-0_36_0 = { package = "libsqlite3-sys", path = "@TOP@/crates/libsqlite3-sys-0.36.0" }
+libsqlite3-sys-0_41_0 = { package = "libsqlite3-sys", path = "@TOP@/crates/libsqlite3-sys-0.41.0" }
 mozangle = { package = "mozangle", path = "@TOP@/crates/mozangle-0.7.1" }
 rustls-platform-verifier-0_7_1 = { package = "rustls-platform-verifier", path = "@TOP@/crates/rustls-platform-verifier-0.7.1" }
 surfman = { package = "surfman", path = "@TOP@/crates/surfman-0.14.0" }

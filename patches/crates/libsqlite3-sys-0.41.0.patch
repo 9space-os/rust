@@ -1,7 +1,7 @@
 diff -ruN a/build.rs b/build.rs
 --- a/build.rs
 +++ b/build.rs
-@@ -144,6 +144,19 @@
+@@ -217,6 +217,19 @@
              .flag("-D_POSIX_THREAD_SAFE_FUNCTIONS") // cross compile with MinGW
              .warnings(false);
  
